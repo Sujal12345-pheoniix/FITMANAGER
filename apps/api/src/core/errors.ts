@@ -36,6 +36,41 @@ function zodFields(err: ZodError): Record<string, string[]> {
   return fields;
 }
 
+/**
+ * Maps violations of the hand-written database constraints (see the core_operations
+ * migration) to clear API errors. They are the last line of defence behind the service checks.
+ */
+const CONSTRAINT_ERRORS: [string, () => AppError][] = [
+  [
+    'Subscription_no_overlap',
+    () =>
+      conflict(
+        'This member already has a membership covering some of these dates',
+        'SUBSCRIPTION_OVERLAP',
+        { startDate: ['Overlaps an existing membership'] },
+      ),
+  ],
+  [
+    'Member_tenantId_phone_live_key',
+    () => conflict('Another member already uses this phone number', 'PHONE_IN_USE', { phone: ['Already in use'] }),
+  ],
+  ['_check', () => conflict('This change would leave the records inconsistent', 'INTEGRITY_CONFLICT')],
+];
+
+export function dbConstraintError(err: unknown): AppError | null {
+  if (
+    !(err instanceof Prisma.PrismaClientKnownRequestError) &&
+    !(err instanceof Prisma.PrismaClientUnknownRequestError)
+  ) {
+    return null;
+  }
+  const text = `${err.message} ${JSON.stringify((err as { meta?: unknown }).meta ?? {})}`;
+  for (const [name, make] of CONSTRAINT_ERRORS) {
+    if (text.includes(name)) return make();
+  }
+  return null;
+}
+
 export const notFoundHandler: RequestHandler = (req, _res, next) => {
   next(new AppError(404, 'ROUTE_NOT_FOUND', `No route for ${req.method} ${req.path}`));
 };
@@ -47,6 +82,9 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     code: 'INTERNAL_ERROR',
     message: 'Something went wrong. Please try again.',
   };
+
+  const dbErr = dbConstraintError(err);
+  if (dbErr) err = dbErr;
 
   if (err instanceof AppError) {
     status = err.status;

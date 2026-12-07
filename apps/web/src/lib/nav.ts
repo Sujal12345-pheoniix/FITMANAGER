@@ -1,5 +1,16 @@
 import type { Permission } from '@fitmanager/shared';
-import { Building2, LayoutDashboard, ScrollText, Settings, Users, type LucideIcon } from 'lucide-react';
+import {
+  Building2,
+  CalendarClock,
+  Layers,
+  LayoutDashboard,
+  ReceiptText,
+  ScrollText,
+  Settings,
+  UserCog,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 
 export interface NavItem {
   href: string;
@@ -9,22 +20,38 @@ export interface NavItem {
   permission?: Permission;
 }
 
-/**
- * Only modules that exist are listed (no dead links). Members, Memberships, Renewals,
- * Payments etc. are added here as each phase ships.
- */
+/** Only modules that exist are listed (no dead links). Later phases add their modules here. */
 export const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Overview',
-    items: [{ href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'branches.read' }],
+    items: [{ href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'dashboard.view' }],
   },
   {
-    section: 'Administration',
+    section: 'Front desk',
     items: [
+      { href: '/members', label: 'Members', icon: Users, permission: 'members.read' },
+      { href: '/subscriptions', label: 'Memberships', icon: CalendarClock, permission: 'subscriptions.read' },
+      { href: '/payments', label: 'Payments', icon: ReceiptText, permission: 'payments.read' },
+    ],
+  },
+  {
+    section: 'Setup',
+    items: [
+      { href: '/plans', label: 'Plans', icon: Layers, permission: 'plans.read' },
       { href: '/settings/branches', label: 'Branches', icon: Building2, permission: 'branches.read' },
-      { href: '/settings/team', label: 'Team', icon: Users, permission: 'staff.read' },
+      { href: '/settings/team', label: 'Team', icon: UserCog, permission: 'staff.read' },
       { href: '/settings/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.read' },
       { href: '/settings/gym', label: 'Settings', icon: Settings, permission: 'settings.manage' },
     ],
   },
 ];
+
+/** The first page this user may open, for redirects after sign-in. */
+export function homeFor(permissions: readonly Permission[]): string {
+  for (const section of NAV) {
+    for (const item of section.items) {
+      if (!item.permission || permissions.includes(item.permission)) return item.href;
+    }
+  }
+  return '/account';
+}

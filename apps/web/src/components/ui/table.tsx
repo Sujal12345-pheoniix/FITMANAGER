@@ -9,10 +9,15 @@ export interface Column<T> {
   cell: (row: T) => ReactNode;
   className?: string;
   /** Hide below this breakpoint to keep small screens readable. */
-  hideBelow?: 'sm' | 'md' | 'lg';
+  hideBelow?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
-const hide = { sm: 'hidden sm:table-cell', md: 'hidden md:table-cell', lg: 'hidden lg:table-cell' };
+const hide = {
+  sm: 'hidden sm:table-cell',
+  md: 'hidden md:table-cell',
+  lg: 'hidden lg:table-cell',
+  xl: 'hidden xl:table-cell',
+};
 
 export function DataTable<T>({
   columns,
@@ -32,7 +37,7 @@ export function DataTable<T>({
         <thead>
           <tr className="border-b border-line bg-canvas/70 text-xs font-medium tracking-wide text-ink-muted uppercase">
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={cn('px-5 py-2.5 whitespace-nowrap', c.hideBelow && hide[c.hideBelow], c.className)}>
+              <th key={c.key} scope="col" className={cn('px-3 py-2.5 whitespace-nowrap sm:px-5', c.hideBelow && hide[c.hideBelow], c.className)}>
                 {c.header}
               </th>
             ))}
@@ -42,7 +47,7 @@ export function DataTable<T>({
           {rows.map((row) => (
             <tr key={rowKey(row)} className="transition-colors hover:bg-canvas/60">
               {columns.map((c) => (
-                <td key={c.key} className={cn('px-5 py-3 align-middle', c.hideBelow && hide[c.hideBelow], c.className)}>
+                <td key={c.key} className={cn('px-3 py-3 align-middle sm:px-5', c.hideBelow && hide[c.hideBelow], c.className)}>
                   {c.cell(row)}
                 </td>
               ))}

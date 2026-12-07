@@ -12,7 +12,10 @@ export interface AuditEntry {
   actorUserId?: string | null;
 }
 
-type Tx = Pick<Prisma.TransactionClient, 'auditLog'>;
+/** Any client or transaction that can write audit rows (plain or tenant-scoped). */
+interface Tx {
+  auditLog: { create(args: { data: Prisma.AuditLogUncheckedCreateInput }): PromiseLike<unknown> };
+}
 
 /** Records a sensitive action. Pass `tx` to commit it atomically with the change. */
 export async function audit(req: Request, entry: AuditEntry, tx: Tx = prisma) {

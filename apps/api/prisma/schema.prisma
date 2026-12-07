@@ -61,6 +61,11 @@ model Tenant {
   contactPhone     String?
   contactEmail     String?
   expiringSoonDays Int          @default(7)
+  /// Counters for human-readable numbers, incremented with UPDATE ... RETURNING.
+  memberSeq        Int          @default(0)
+  receiptSeq       Int          @default(0)
+  /// Prefix for receipt numbers, e.g. IT → IT-000123.
+  receiptPrefix    String       @default("RCPT")
   createdAt        DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
 
@@ -68,6 +73,8 @@ model Tenant {
   memberships TenantMembership[]
   auditLogs   AuditLog[]
   sessions    Session[]
+  plans       MembershipPlan[]
+  members     Member[]
 }
 
 model Branch {
@@ -85,6 +92,10 @@ model Branch {
 
   tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   membershipBranches MembershipBranch[]
+  planBranches       PlanBranch[]
+  members            Member[]
+  subscriptions      Subscription[]
+  payments           Payment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -112,6 +123,12 @@ model User {
   sessions    Session[]
   authTokens  AuthToken[]
   auditLogs   AuditLog[]
+
+  membersCreated    Member[]
+  subscriptionsSold Subscription[]
+  adjustments       SubscriptionAdjustment[]
+  paymentsRecorded  Payment[]
+  refundsRecorded   Refund[]
 }
 
 /// A user's access to one gym (tenant), with a role and branch scope.
@@ -206,4 +223,325 @@ model AuditLog {
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@index([entityType, entityId])
+}
+
+// ------------------------------------------------------------------ Phase 2: core operations
+
+enum DurationUnit {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
+  UNDISCLOSED
+}
+
+enum SubscriptionKind {
+  NEW
+  RENEWAL
+}
+
+/// Only lifecycle events people cause are stored. Time-based statuses are derived (ADR-07).
+enum SubscriptionState {
+  ACTIVE
+  CANCELLED
+}
+
+enum AdjustmentType {
+  FREEZE
+  UNFREEZE
+  EXTENSION
+  CANCELLATION
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  BANK_TRANSFER
+  CARD
+  GATEWAY
+  OTHER
+}
+
+enum PaymentStatus {
+  COMPLETED
+  PARTIALLY_REFUNDED
+  REFUNDED
+  REVERSED
+}
+
+enum RefundKind {
+  REFUND
+  REVERSAL
+}
+
+/// Signed from the member's side: CHARGE and REFUND raise what they owe; PAYMENT and WAIVER lower it.
+enum LedgerEntryType {
+  CHARGE
+  PAYMENT
+  REFUND
+  WAIVER
+}
+
+model MembershipPlan {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  tenantId        String       @db.Uuid
+  name            String
+  description     String       @default("")
+  durationValue   Int
+  durationUnit    DurationUnit
+  price           Decimal      @db.Decimal(12, 2)
+  registrationFee Decimal      @default(0) @db.Decimal(12, 2)
+  taxRatePercent  Decimal      @default(0) @db.Decimal(5, 2)
+  taxInclusive    Boolean      @default(true)
+  allowDiscount   Boolean      @default(true)
+  maxFreezeDays   Int          @default(0)
+  maxFreezeCount  Int          @default(0)
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branches      PlanBranch[]
+  subscriptions Subscription[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+}
+
+/// Branch availability. A plan with no rows is available at every branch.
+model PlanBranch {
+  tenantId String @db.Uuid
+  planId   String @db.Uuid
+  branchId String @db.Uuid
+
+  plan   MembershipPlan @relation(fields: [tenantId, planId], references: [tenantId, id], onDelete: Cascade)
+  branch Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([planId, branchId])
+  @@index([tenantId, branchId])
+}
+
+model Member {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  tenantId              String    @db.Uuid
+  /// Human-readable, generated from Tenant.memberSeq (e.g. M00042).
+  memberCode            String
+  fullName              String
+  /// Normalised (no spaces or dashes). Unique per gym among non-archived members (partial index in SQL).
+  phone                 String
+  email                 String?
+  dateOfBirth           DateTime? @db.Date
+  gender                Gender?
+  address               String    @default("")
+  emergencyContactName  String    @default("")
+  emergencyContactPhone String?
+  homeBranchId          String    @db.Uuid
+  joinedOn              DateTime  @db.Date
+  notes                 String    @default("")
+  suspendedAt           DateTime? @db.Timestamptz(3)
+  suspendedReason       String?
+  archivedAt            DateTime? @db.Timestamptz(3)
+  archivedReason        String?
+  createdById           String?   @db.Uuid
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  homeBranch    Branch         @relation(fields: [tenantId, homeBranchId], references: [tenantId, id], onDelete: Restrict)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  subscriptions Subscription[]
+  payments      Payment[]
+  ledger        LedgerEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, memberCode])
+  @@index([tenantId, joinedOn])
+  @@index([tenantId, homeBranchId])
+  @@index([fullName(ops: raw("gin_trgm_ops"))], map: "Member_fullName_trgm_idx", type: Gin)
+  @@index([phone(ops: raw("gin_trgm_ops"))], map: "Member_phone_trgm_idx", type: Gin)
+}
+
+/// One paid period of membership. Prices are snapshotted at sale; editing a plan never changes them.
+model Subscription {
+  id                     String            @id @default(uuid(7)) @db.Uuid
+  tenantId               String            @db.Uuid
+  memberId               String            @db.Uuid
+  planId                 String            @db.Uuid
+  /// Branch where it was sold.
+  branchId               String            @db.Uuid
+  kind                   SubscriptionKind
+  previousSubscriptionId String?           @db.Uuid
+  state                  SubscriptionState @default(ACTIVE)
+  startDate              DateTime          @db.Date
+  /// Original inclusive end date from the plan duration.
+  endDate                DateTime          @db.Date
+  /// endDate + extensionDays + freezeDays. Used for expiry everywhere.
+  effectiveEndDate       DateTime          @db.Date
+  /// Latest freeze window (inclusive), if any.
+  frozenFrom             DateTime?         @db.Date
+  frozenUntil            DateTime?         @db.Date
+  freezeCount            Int               @default(0)
+  freezeDays             Int               @default(0)
+  extensionDays          Int               @default(0)
+
+  // Snapshot of the plan and the price at the time of sale.
+  planName        String
+  durationValue   Int
+  durationUnit    DurationUnit
+  listPrice       Decimal      @db.Decimal(12, 2)
+  registrationFee Decimal      @db.Decimal(12, 2)
+  discount        Decimal      @db.Decimal(12, 2)
+  taxRatePercent  Decimal      @db.Decimal(5, 2)
+  taxInclusive    Boolean
+  taxAmount       Decimal      @db.Decimal(12, 2)
+  finalAmount     Decimal      @db.Decimal(12, 2)
+  maxFreezeDays   Int
+  maxFreezeCount  Int
+
+  // Running totals, maintained in the same transaction as each payment, refund or waiver.
+  // A CHECK constraint enforces amountDue = finalAmount - amountPaid - amountWaived.
+  amountPaid   Decimal @default(0) @db.Decimal(12, 2)
+  amountWaived Decimal @default(0) @db.Decimal(12, 2)
+  amountDue    Decimal @db.Decimal(12, 2)
+
+  notes        String    @default("")
+  cancelledAt  DateTime? @db.Timestamptz(3)
+  cancelReason String?
+  soldById     String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  member      Member                   @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  plan        MembershipPlan           @relation(fields: [tenantId, planId], references: [tenantId, id], onDelete: Restrict)
+  branch      Branch                   @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  soldBy      User?                    @relation(fields: [soldById], references: [id], onDelete: SetNull)
+  adjustments SubscriptionAdjustment[]
+  payments    Payment[]
+  ledger      LedgerEntry[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, memberId, startDate])
+  @@index([tenantId, effectiveEndDate])
+  @@index([tenantId, planId])
+  @@index([tenantId, createdAt])
+}
+
+/// Audit trail of freezes, extensions and cancellations.
+model SubscriptionAdjustment {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @db.Uuid
+  subscriptionId String         @db.Uuid
+  type           AdjustmentType
+  days           Int?
+  fromDate       DateTime?      @db.Date
+  toDate         DateTime?      @db.Date
+  reason         String
+  actorUserId    String?        @db.Uuid
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+
+  subscription Subscription @relation(fields: [tenantId, subscriptionId], references: [tenantId, id], onDelete: Restrict)
+  actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, subscriptionId])
+}
+
+/// Money received. Only refundedAmount and status change later, together with Refund rows.
+model Payment {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  tenantId       String        @db.Uuid
+  receiptNo      String
+  memberId       String        @db.Uuid
+  subscriptionId String        @db.Uuid
+  /// Branch where the money was collected.
+  branchId       String        @db.Uuid
+  amount         Decimal       @db.Decimal(12, 2)
+  refundedAmount Decimal       @default(0) @db.Decimal(12, 2)
+  method         PaymentMethod
+  reference      String        @default("")
+  notes          String        @default("")
+  status         PaymentStatus @default(COMPLETED)
+  paidAt         DateTime      @db.Timestamptz(3)
+  recordedById   String?       @db.Uuid
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+
+  member       Member        @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  subscription Subscription  @relation(fields: [tenantId, subscriptionId], references: [tenantId, id], onDelete: Restrict)
+  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  recordedBy   User?         @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  refunds      Refund[]
+  ledger       LedgerEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, receiptNo])
+  @@index([tenantId, paidAt])
+  @@index([tenantId, memberId])
+  @@index([tenantId, subscriptionId])
+}
+
+/// Money returned (REFUND) or a payment voided because it was recorded in error (REVERSAL).
+model Refund {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  tenantId     String        @db.Uuid
+  paymentId    String        @db.Uuid
+  kind         RefundKind
+  amount       Decimal       @db.Decimal(12, 2)
+  method       PaymentMethod
+  reason       String
+  recordedById String?       @db.Uuid
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+
+  payment    Payment       @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  recordedBy User?         @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  ledger     LedgerEntry[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+}
+
+/// Append-only money ledger. A database trigger rejects UPDATE and DELETE.
+model LedgerEntry {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  tenantId       String          @db.Uuid
+  memberId       String          @db.Uuid
+  subscriptionId String          @db.Uuid
+  paymentId      String?         @db.Uuid
+  refundId       String?         @db.Uuid
+  type           LedgerEntryType
+  /// Always positive; the type gives the direction.
+  amount         Decimal         @db.Decimal(12, 2)
+  description    String
+  actorUserId    String?         @db.Uuid
+  occurredAt     DateTime        @db.Timestamptz(3)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+
+  member       Member       @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  subscription Subscription @relation(fields: [tenantId, subscriptionId], references: [tenantId, id], onDelete: Restrict)
+  payment      Payment?     @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  refund       Refund?      @relation(fields: [tenantId, refundId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, memberId, occurredAt])
+  @@index([tenantId, subscriptionId])
+}
+
+/// Stores the response of a completed write so a retried request (same Idempotency-Key) replays it.
+/// Written in the same transaction as the write itself.
+model IdempotencyKey {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @db.Uuid
+  key         String
+  userId      String   @db.Uuid
+  route       String
+  requestHash String
+  statusCode  Int
+  response    Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([tenantId, key])
+  @@index([createdAt])
 }

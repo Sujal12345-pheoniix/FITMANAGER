@@ -120,6 +120,15 @@ Implementation: `packages/shared/src/date.ts`. It is dependency-free: calendar m
 - **Duplicate-click protection:** every write endpoint that creates money or subscription records accepts an `Idempotency-Key` header, with a unique `(tenantId, key)` in an `IdempotencyKey` table.
 - A freeze is a `SubscriptionAdjustment` row (`FREEZE`, `EXTENSION`, `CANCELLATION`) with a reason, the actor and the date delta. `effectiveEndDate` = original end + the sum of the extensions, and it is the value used everywhere.
 
+**As built (Phase 2).** The design above was simplified in places:
+- Stored state is only `ACTIVE | CANCELLED`, plus a freeze window (`frozenFrom`, `frozenUntil`). "Upcoming" and "frozen" are derived from the dates, so nothing has to flip them.
+- Member status, in precedence order: `SUSPENDED → NO_MEMBERSHIP → CANCELLED → FROZEN → EXPIRED → PENDING_PAYMENT → UPCOMING → EXPIRING_SOON (tenant setting, default 7 days) → ACTIVE`. It is taken from the member's *current* subscription: the live one covering today, otherwise the latest by start date. The member list computes this in SQL (`LATERAL` join) so it can filter and paginate. `pickCurrent` + `deriveMemberStatus` compute it in TypeScript for a single member, and an integration test asserts that the two agree.
+- The exclusion constraint covers `daterange(startDate, effectiveEndDate, '[]')` where `state <> 'CANCELLED'`. A database violation is mapped to `409 SUBSCRIPTION_OVERLAP`.
+- Freezing or extending moves the end date. Any later queued memberships are shifted by the same number of days, in an order that never violates the constraint mid-update (latest first when moving forward, earliest first when moving back).
+- Selling the same plan to the same member within 2 minutes returns `409 POSSIBLE_DUPLICATE_SALE` unless the request says `confirmDuplicate`. This guards against double-clicks across two devices, which an idempotency key cannot catch.
+- **Idempotency:** `POST` routes that create money or membership records accept `Idempotency-Key`. The handler takes a transaction-scoped advisory lock on the key and looks for a stored response: the same body and user get a replay (`Idempotent-Replayed: true`), a different body or user gets `422 IDEMPOTENCY_KEY_REUSED`. The work and the stored key commit in the same transaction, so a key exists only after a success, and a failed attempt can be retried with the same key.
+- Dashboard "active members" counts members whose membership runs today (paid or not, frozen or not). That is the same set as the Memberships "Active" filter it links to.
+
 ### ADR-08 Money and the ledger
 
 - DB type `Decimal(12,2)`. In code, all arithmetic uses `Prisma.Decimal` (decimal.js). Amounts cross the API as **strings**. Never `number`, never floats.
@@ -129,6 +138,14 @@ Implementation: `packages/shared/src/date.ts`. It is dependency-free: calendar m
 - `Subscription.amountPaid` / `amountDue` are **cached aggregates**, updated in the same DB transaction as the ledger write. A nightly reconciliation job checks cache = Σ ledger and alerts on drift.
 - Receipt numbers are a per-tenant gap-free sequence (`ReceiptCounter` row locked `FOR UPDATE`), e.g. `FM-2026-000123`.
 - Reports keep **cash collected** (Σ PAYMENT − REFUND by payment date), **recognized revenue** (subscription value spread across its days) and **receivables** (Σ outstanding) separate.
+
+**As built (Phase 2).**
+- Ledger entry types are `CHARGE (+)`, `PAYMENT (−)`, `REFUND (+)` and `WAIVER (−)`, all stored as positive amounts with the sign implied by the type. The ledger is **append-only from day one**: the trigger `LedgerEntry_append_only` rejects `UPDATE` and `DELETE`.
+- Subscription balance invariant: `amountDue = finalAmount − amountPaid − amountWaived ≥ 0`, enforced by a `CHECK` constraint. A payment updates the subscription with a conditional `updateMany … WHERE amountDue >= amount`, so two concurrent payments cannot overdraw it; the loser gets `409`.
+- **Refund** = money handed back for a *cancelled* membership. It writes `REFUND` + `WAIVER`, so the refunded part is not owed again. **Reversal** = a payment recorded by mistake. It must cover the whole remaining amount, writes `REFUND` and reopens the balance. Both are `Refund` rows, and the payment status becomes `PARTIALLY_REFUNDED | REFUNDED | REVERSED`.
+- Cancelling can write off the outstanding balance (`WAIVER`).
+- Receipt and member numbers come from per-tenant counters, incremented with `UPDATE "Tenant" … RETURNING` inside the sale transaction. That makes them gap-free and race-safe: `{receiptPrefix}-000001`, `M00001`.
+- Raw SQL is not covered by the `tenantDb` extension. Every raw query filters on `tenantId` explicitly.
 
 ### ADR-09 Online payments (Razorpay)
 

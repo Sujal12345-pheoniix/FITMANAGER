@@ -5,6 +5,7 @@
  */
 import { type CalendarDate, compareDates, daysLeft } from './date';
 import { compareMoney, isZeroMoney } from './money';
+import { isFrozenOn } from './subscription';
 
 export const SUBSCRIPTION_STATES = ['ACTIVE', 'FROZEN', 'CANCELLED'] as const;
 export type SubscriptionState = (typeof SUBSCRIPTION_STATES)[number];
@@ -38,6 +39,9 @@ export interface SubscriptionDates {
   startDate: CalendarDate;
   /** Effective (inclusive) end date, including freezes and extensions. */
   endDate: CalendarDate;
+  /** Freeze window (inclusive). While today is inside it the membership is frozen. */
+  frozenFrom?: CalendarDate | null;
+  frozenUntil?: CalendarDate | null;
 }
 
 export function deriveSubscriptionStatus(
@@ -46,7 +50,7 @@ export function deriveSubscriptionStatus(
   expiringSoonDays = DEFAULT_EXPIRING_SOON_DAYS,
 ): SubscriptionStatus {
   if (sub.state === 'CANCELLED') return 'CANCELLED';
-  if (sub.state === 'FROZEN') return 'FROZEN';
+  if (sub.state === 'FROZEN' || isFrozenOn(sub.frozenFrom, sub.frozenUntil, today)) return 'FROZEN';
   if (compareDates(today, sub.startDate) < 0) return 'UPCOMING';
   const left = daysLeft(sub.endDate, today);
   if (left < 0) return 'EXPIRED';

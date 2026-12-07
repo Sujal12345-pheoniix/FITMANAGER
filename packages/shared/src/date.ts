@@ -139,6 +139,46 @@ export function todayIn(tz: string, now: Date = new Date()): CalendarDate {
   return fromParts(Number(p.year), Number(p.month), Number(p.day));
 }
 
+function zoneOffsetMs(tz: string, at: Date): number {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const p = Object.fromEntries(fmt.formatToParts(at).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(
+    Number(p.year),
+    Number(p.month) - 1,
+    Number(p.day),
+    Number(p.hour),
+    Number(p.minute),
+    Number(p.second),
+  );
+  return asUtc - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/**
+ * The instant local midnight starts `date` in timezone `tz`. Use it to turn a calendar-day
+ * range into a timestamp range: [startOfDayIn(from), startOfDayIn(to + 1 day)).
+ */
+export function startOfDayIn(date: CalendarDate, tz: string): Date {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const guess = Date.UTC(y, m - 1, d);
+  const first = zoneOffsetMs(tz, new Date(guess));
+  const second = zoneOffsetMs(tz, new Date(guess - first));
+  return new Date(guess - (first === second ? first : second));
+}
+
+/** First day of the month containing `date`. */
+export function startOfMonth(date: CalendarDate): CalendarDate {
+  return (date.slice(0, 8) + '01') as CalendarDate;
+}
+
 /**
  * Days remaining including today's validity. The end date is inclusive:
  * 0 = expires today (still valid), −1 = expired yesterday.

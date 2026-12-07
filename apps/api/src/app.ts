@@ -12,7 +12,12 @@ import { logger } from './core/logger';
 import { auditRouter } from './modules/audit/audit.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { branchesRouter } from './modules/branches/branches.routes';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes';
 import { healthRouter } from './modules/health/health.routes';
+import { membersRouter } from './modules/members/members.routes';
+import { paymentsRouter } from './modules/payments/payments.routes';
+import { plansRouter } from './modules/plans/plans.routes';
+import { subscriptionsRouter } from './modules/subscriptions/subscriptions.routes';
 import { staffRouter } from './modules/staff/staff.routes';
 import { tenantRouter } from './modules/tenant/tenant.routes';
 
@@ -65,6 +70,11 @@ export function createApp() {
   api.use('/branches', branchesRouter);
   api.use('/staff', staffRouter);
   api.use('/audit-logs', auditRouter);
+  api.use('/plans', plansRouter);
+  api.use('/members', membersRouter);
+  api.use('/subscriptions', subscriptionsRouter);
+  api.use('/payments', paymentsRouter);
+  api.use('/dashboard', dashboardRouter);
 
   app.use('/api/v1', api);
   app.use(notFoundHandler);

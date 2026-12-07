@@ -35,15 +35,28 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done and verified
 - The Neon database currently holds the demo seed data. Use a separate Neon branch/database for production.
 - No E2E (Playwright) suite yet. It starts in Phase 2, with the first full business flow.
 
-## Phase 2 — Core gym operations (the vertical slice)
-1. Membership plans: CRUD, duplicate, deactivate, branch availability, tax/fee config
-2. Members: create (with first subscription + optional first payment in **one transaction**), edit, profile (tabs: overview, subscriptions, payments, attendance placeholder hidden until Phase 4), archive with safeguards, search (name/phone/code), filters, sort, CSV export
-3. Subscriptions: snapshot pricing, derived status, renewal (early/late, idempotent), freeze/extend/cancel with adjustments + audit, overlap constraint, subscriptions table with expiry filters (today / 3 / 7 / 15 / 30 / expired / pending payment), one-click renew
-4. Payments: record full/partial/installment, ledger, receipt numbering, printable receipt + PDF, refunds/reversals, member balance, daily collection view
-5. Owner dashboard: KPI cards + charts + action lists (all from DB), date range filters
-6. Tests: renewal, payment, balance, expiry edge cases; integration for register → subscribe → pay → renew; Playwright happy path
+## Phase 2 — Core gym operations (the vertical slice) ✅ (2026-12-07)
+- [x] Membership plans: create, full edit, duplicate (created inactive), activate/deactivate, branch availability, registration fee, tax rate (inclusive/exclusive), discount allowed, freeze policy (max times / max days); live count of running memberships per plan
+- [x] Members: register with an optional first membership and payment in **one transaction**, edit, profile with tabs (memberships, payments, profile; attendance tab stays hidden until Phase 4), suspend/lift, archive (refused while a membership is live or money is owed) and restore, search by name/phone/member ID, status/plan filters, sort, CSV export (formula-injection safe, audited)
+- [x] Subscriptions: price snapshot, derived status, renewal (early renewals queue after the current end, late ones start today, start date can be overridden within limits), freeze/unfreeze/extend/cancel with adjustments, reasons and audit, overlap exclusion constraint, later queued memberships shift when one is frozen or extended, expiry filters (today / 3 / 7 / 15 / 30 days / expired, not renewed / pending payment), one-click renew, duplicate-sale guard (2 minutes)
+- [x] Payments: full, partial and instalment payments; conditional balance update (no overpayment under concurrency); append-only ledger; per-gym receipt numbers; printable receipt (Print / Save as PDF); refunds (cancelled memberships, written off) and reversals (reopen the balance); payments list with date range, method filter and totals (received / refunded / net)
+- [x] Idempotency keys on every money or membership write; a replay returns the stored response
+- [x] Owner dashboard: collected, unpaid balances, active / expiring / expired members, new members, renewal rate, 6-month collections and registrations charts, members by plan, and lists (expiring today, upcoming renewals, overdue, recent payments, recent registrations). Every figure is read from the database. Money is hidden from roles without `finance.view`.
+- [x] Tests: 26 billing integration tests (sale, renewal chaining, late renewal, payments, overpayment race, refunds/reversals, freeze/extend/cancel, overlap, idempotent replay and key reuse, status SQL ≡ TypeScript, archive guards, branch scoping, cross-tenant isolation, receipts, dashboard KPIs) + date helper unit tests. Totals: 90 shared + 70 API, all passing.
+- [x] Verified in the browser against Neon: register + part payment → receipt → pay balance → renew (queued) → freeze (renewal shifts) → filters → reversal → dashboard; receptionist view; 375 px mobile layout
+- [ ] Playwright happy path: not started. It needs the Playwright browser download (~150 MB), which waits for your go-ahead.
 
-**Deliverable:** a gym can register members, sell memberships, collect payments and track expiry end to end.
+**Deliverable met:** a gym can register members, sell memberships, collect payments and track expiry end to end.
+
+### Phase 2 known issues / follow-ups
+- **Latency from the database region.** Neon runs in `us-east-2`; from here each query is a ~250 ms round trip, so a sale with payment takes 10–18 s in local development. With the API and the database in the same region this falls to well under a second. Choose the same region for both when deploying (e.g. AWS `ap-south-1` for an Indian audience). Reducing round trips (Prisma `relationJoins`, a lighter session lookup) is a Phase 8 item.
+- PDF receipts come from the browser's print-to-PDF. Server-generated PDFs (for e-mail/WhatsApp attachments) arrive with Phase 3 messaging.
+- CSV member import is scheduled for Phase 3 (queued, with a validation report).
+- "Today" uses the gym's timezone; the per-branch timezone override is not yet used.
+- The dashboard bundle is 141 kB (Recharts). Lazy-load the charts if it becomes a problem.
+- The ledger has an append-only trigger, but no nightly reconciliation job (cached balances vs. Σ ledger) yet. That arrives with the worker in Phase 3.
+- The browser checks wrote demo records (members M00001–M00003, receipts IT-000001–000003) to the Neon development database.
+- Dependency audit: existing advisories in transitive dev/runtime packages (nodemailer, postcss via Next, vitest/tinypool). Review in Phase 8, or earlier once fixed upstream.
 
 ## Phase 3 — Automation
 Redis + BullMQ worker process; templates (with preview and variables), rules (enable/disable, offsets), dedupe-keyed notification outbox, channel adapters (email via SMTP real; WhatsApp/SMS/push adapters + `SIMULATED` dev providers), consent/opt-out, delivery log, retry, manual send, provider delivery webhooks, CSV import of members (queued, with validation report).
@@ -61,7 +74,7 @@ Report catalog (registrations, active/expired, renewal rate, revenue vs cash vs 
 Super admin console (tenant approval/suspension, platform plans, limits & usage metering, platform revenue, audit, provider config, system health), tenant self-signup + onboarding, plan limit enforcement, custom roles.
 
 ## Phase 8 — Production readiness
-Postgres RLS, ledger immutability trigger, security review (OWASP ASVS L2 checklist), load test of dashboards/reminders, Sentry, CI/CD (GitHub Actions), Dockerfiles, deploy (Vercel web + Render API/worker + managed Postgres/Redis), backups + restore drill, runbooks, user docs.
+Postgres RLS, ledger reconciliation alerts (the append-only trigger shipped in Phase 2), query round-trip reduction, security review (OWASP ASVS L2 checklist), load test of dashboards/reminders, Sentry, CI/CD (GitHub Actions), Dockerfiles, deploy (Vercel web + Render API/worker + managed Postgres/Redis), backups + restore drill, runbooks, user docs.
 
 ---
 

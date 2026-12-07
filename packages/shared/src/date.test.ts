@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   addDays,
   addMonthsRollForward,
+  startOfDayIn,
+  startOfMonth,
   countdownLabel,
   daysLeft,
   diffCalendarDays,
@@ -135,5 +137,21 @@ describe('daysLeft, urgency and labels', () => {
     expect(left).toBe(days);
     expect(expiryUrgency(left)).toBe(urgency);
     expect(countdownLabel(left)).toBe(label);
+  });
+});
+
+describe('startOfDayIn', () => {
+  it('gives the UTC instant of local midnight', () => {
+    expect(startOfDayIn(d('2026-12-07'), 'Asia/Kolkata').toISOString()).toBe('2026-12-06T18:30:00.000Z');
+    expect(startOfDayIn(d('2026-12-07'), 'UTC').toISOString()).toBe('2026-12-07T00:00:00.000Z');
+    expect(startOfDayIn(d('2026-01-15'), 'America/New_York').toISOString()).toBe('2026-01-15T05:00:00.000Z');
+  });
+  it('handles daylight-saving days', () => {
+    // New York moves to EDT on 2026-03-08; midnight is still EST (UTC-5).
+    expect(startOfDayIn(d('2026-03-08'), 'America/New_York').toISOString()).toBe('2026-03-08T05:00:00.000Z');
+    expect(startOfDayIn(d('2026-03-09'), 'America/New_York').toISOString()).toBe('2026-03-09T04:00:00.000Z');
+  });
+  it('finds the first of the month', () => {
+    expect(startOfMonth(d('2026-02-28'))).toBe('2026-02-01');
   });
 });

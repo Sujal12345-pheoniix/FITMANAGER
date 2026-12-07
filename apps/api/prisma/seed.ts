@@ -80,7 +80,23 @@ async function main() {
     });
   }
 
-  console.log(`Seeded tenant "${tenant.name}" with ${team.length} staff and 2 branches.`);
+  // Membership plans (prices in INR, GST-inclusive). Existing plans are left as they are.
+  await prisma.tenant.update({ where: { id: tenant.id }, data: { receiptPrefix: 'IT' } });
+  const plans = [
+    { name: 'Monthly', durationValue: 1, durationUnit: 'MONTH', price: '1500', maxFreezeDays: 0, maxFreezeCount: 0 },
+    { name: 'Quarterly', durationValue: 3, durationUnit: 'MONTH', price: '4000', maxFreezeDays: 15, maxFreezeCount: 1 },
+    { name: 'Half-yearly', durationValue: 6, durationUnit: 'MONTH', price: '7000', maxFreezeDays: 30, maxFreezeCount: 2 },
+    { name: 'Yearly', durationValue: 1, durationUnit: 'YEAR', price: '12000', maxFreezeDays: 45, maxFreezeCount: 3 },
+  ] as const;
+  for (const p of plans) {
+    await prisma.membershipPlan.upsert({
+      where: { tenantId_name: { tenantId: tenant.id, name: p.name } },
+      update: {},
+      create: { tenantId: tenant.id, ...p, registrationFee: '500', taxRatePercent: '18', taxInclusive: true },
+    });
+  }
+
+  console.log(`Seeded tenant "${tenant.name}" with ${team.length} staff, 2 branches and ${plans.length} plans.`);
 }
 
 main()

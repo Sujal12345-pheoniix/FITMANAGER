@@ -17,7 +17,21 @@ export const TENANT_SCOPED_MODELS = new Set<Prisma.ModelName>([
   'Branch',
   'TenantMembership',
   'MembershipBranch',
+  'MembershipPlan',
+  'PlanBranch',
+  'Member',
+  'Subscription',
+  'SubscriptionAdjustment',
+  'Payment',
+  'Refund',
+  'LedgerEntry',
+  'IdempotencyKey',
 ]);
+
+/*
+ * Not covered: nested writes (create the child with its own call) and raw SQL
+ * ($queryRaw must filter on tenantId explicitly).
+ */
 
 const WHERE_OPS = new Set([
   'findUnique',
