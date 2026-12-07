@@ -1,5 +1,9 @@
 import {
   canManageRole,
+  startOfDayIn,
+  startOfMonth,
+  type StaffDetailDto,
+  todayIn,
   type StaffDto,
   type StaffInviteInput,
   type StaffUpdateInput,
@@ -13,6 +17,7 @@ import { prisma } from '../../core/prisma';
 import { randomToken, sha256 } from '../../core/security';
 import { revokeMembershipSessions } from '../../core/session';
 import { inviteMail, sendMail } from '../../lib/mailer';
+import { moneyOut } from '../../lib/db-values';
 import { webUrl } from '../auth/auth.service';
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -223,4 +228,63 @@ export async function resendInvite(req: Request, ctx: TenantRequestContext, memb
     return t;
   });
   return deliverInvite(ctx, row, token);
+}
+
+/** A team member's page: what they did this month, their sessions and recent activity. */
+export async function staffDetail(ctx: TenantRequestContext, membershipId: string): Promise<StaffDetailDto> {
+  const row = await ctx.db.tenantMembership.findUnique({ where: { id: membershipId }, include: staffInclude });
+  if (!row || row.role === 'MEMBER') throw notFound('Staff member');
+  const userId = row.userId;
+  const tz = ctx.auth.tenant.timezone;
+  const since = startOfDayIn(startOfMonth(todayIn(tz)), tz);
+  const now = new Date();
+  const canSeeMoney = ctx.auth.permissions.has('finance.view');
+  const [members, sold, payments, checkIns, sessions, trainer, activity] = await Promise.all([
+    ctx.db.member.count({ where: { createdById: userId, createdAt: { gte: since } } }),
+    ctx.db.subscription.count({ where: { soldById: userId, createdAt: { gte: since } } }),
+    ctx.db.payment.aggregate({ where: { recordedById: userId, createdAt: { gte: since } }, _count: { _all: true }, _sum: { amount: true } }),
+    ctx.db.checkIn.count({ where: { recordedById: userId, createdAt: { gte: since } } }),
+    prisma.session.count({ where: { membershipId, revokedAt: null, expiresAt: { gt: now }, absoluteExpiresAt: { gt: now } } }),
+    ctx.db.trainer.findFirst({ where: { userId }, select: { id: true, fullName: true } }),
+    ctx.auth.permissions.has('audit.read')
+      ? // AuditLog.tenantId is nullable, so it is scoped explicitly.
+        prisma.auditLog.findMany({
+          where: { tenantId: ctx.tenantId, actorUserId: userId },
+          include: { actor: { select: { name: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+        })
+      : Promise.resolve(null),
+  ]);
+  return {
+    ...toStaffDto(row),
+    phone: row.user.phone,
+    activeSessions: sessions,
+    trainerProfile: trainer,
+    thisMonth: {
+      membersRegistered: members,
+      membershipsSold: sold,
+      paymentsRecorded: payments._count._all,
+      amountCollected: canSeeMoney ? moneyOut(payments._sum.amount ?? 0) : null,
+      checkInsRecorded: checkIns,
+    },
+    recentActivity:
+      activity?.map((r) => ({
+        id: r.id,
+        action: r.action,
+        entityType: r.entityType,
+        entityId: r.entityId,
+        actorName: r.actor?.name ?? null,
+        at: r.createdAt.toISOString(),
+        metadata: r.metadata,
+      })) ?? null,
+  };
+}
+
+/** Ends every session of this account at this gym (lost phone, shared laptop). */
+export async function signOutEverywhere(req: Request, ctx: TenantRequestContext, membershipId: string) {
+  await loadManageable(ctx, membershipId);
+  const { count } = await revokeMembershipSessions(membershipId);
+  await audit(req, { action: 'staff.signed_out', entityType: 'TenantMembership', entityId: membershipId, metadata: { sessions: count } });
+  return { sessionsEnded: count };
 }

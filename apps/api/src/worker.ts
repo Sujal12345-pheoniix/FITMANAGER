@@ -7,6 +7,7 @@ import { config } from './core/config';
 import { logger } from './core/logger';
 import { prisma } from './core/prisma';
 import { closeQueues, DELIVERY_ATTEMPTS, enqueueDelivery, enqueueImport, getQueue, QUEUES, redisConnection } from './core/queue';
+import { closeStaleVisits } from './modules/attendance/attendance.service';
 import { findStrandedImports, processImportJob } from './modules/members/import';
 import { deliverNotification, findStrandedNotifications } from './modules/messaging/deliver';
 import { channelStatus } from './modules/messaging/providers';
@@ -52,6 +53,11 @@ const scheduler = new Worker(
       return results;
     }
     if (job.name === 'sweep') return sweep();
+    if (job.name === 'close-visits') {
+      const closed = await closeStaleVisits();
+      if (closed) logger.info({ closed }, 'closed visits left open');
+      return closed;
+    }
     logger.warn({ name: job.name }, 'unknown scheduler job');
   },
   { connection, concurrency: 1 },
@@ -76,6 +82,7 @@ async function start() {
   // Upserting keeps one schedule each, however many workers start.
   await q.upsertJobScheduler('reminders', { every: 15 * 60 * 1000 }, { name: 'reminders' });
   await q.upsertJobScheduler('sweep', { every: 60 * 1000 }, { name: 'sweep' });
+  await q.upsertJobScheduler('close-visits', { every: 5 * 60 * 1000 }, { name: 'close-visits' });
   const channels = channelStatus();
   logger.info(
     { env: config.NODE_ENV, simulate: config.MESSAGING_SIMULATE, channels },

@@ -36,6 +36,7 @@ function SettingsForm({ tenant }: { tenant: TenantDto }) {
       contactPhone: tenant.contactPhone ?? '',
       contactEmail: tenant.contactEmail ?? '',
       expiringSoonDays: tenant.expiringSoonDays,
+      autoCheckoutHours: tenant.autoCheckoutHours,
     },
   });
 
@@ -104,6 +105,17 @@ function SettingsForm({ tenant }: { tenant: TenantDto }) {
             {(p) => <Input {...p} type="number" min={1} max={60} {...register('expiringSoonDays', { valueAsNumber: true })} />}
           </Field>
         </div>
+        <CardHeader className="border-t" title="Attendance" description="How long a visit can stay open when nobody checks the member out." />
+        <div className="grid gap-4 p-5 sm:grid-cols-3">
+          <Field
+            label="Automatic check-out (hours)"
+            required
+            error={errors.autoCheckoutHours?.message}
+            hint="Visits still open after this long are closed automatically and stop counting as present."
+          >
+            {(p) => <Input {...p} type="number" min={1} max={24} {...register('autoCheckoutHours', { valueAsNumber: true })} />}
+          </Field>
+        </div>
         <div className="flex justify-end gap-2 border-t border-line bg-canvas/60 px-5 py-3">
           <Button variant="secondary" disabled={!isDirty || isSubmitting} onClick={() => reset()}>
             Discard
@@ -123,7 +135,7 @@ export default function GymSettingsPage() {
   if (!can('settings.manage')) return <NoAccess message="Only the gym owner can change these settings." />;
   return (
     <>
-      <PageHeader title="Settings" description="Business details and membership rules" />
+      <PageHeader title="Settings" description="Business details, membership rules and attendance" />
       {tenant.isPending ? (
         <Card>
           <LoadingRows rows={5} />

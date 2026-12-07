@@ -33,6 +33,7 @@ export interface AuthTenant {
   contactPhone: string | null;
   contactEmail: string | null;
   expiringSoonDays: number;
+  autoCheckoutHours: number;
 }
 
 export interface AuthContext {
@@ -85,6 +86,7 @@ async function buildContext(s: LiveSession): Promise<AuthContext | null> {
       contactPhone: s.tenant.contactPhone,
       contactEmail: s.tenant.contactEmail,
       expiringSoonDays: s.tenant.expiringSoonDays,
+      autoCheckoutHours: s.tenant.autoCheckoutHours,
     };
     role = s.membership.role;
     if (hasAllBranchAccess(role)) {

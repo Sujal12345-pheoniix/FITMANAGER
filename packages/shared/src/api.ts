@@ -3,6 +3,8 @@ import type { CalendarDate, DurationUnit } from './date';
 import type { MemberStatus, PaymentStatus, SubscriptionStatus } from './status';
 import type { Permission, PlatformRole, TenantRole } from './permissions';
 import type { NotificationCategory, NotificationChannel, NotificationStatus, NotificationTrigger } from './messaging';
+import type { EligibilityProblem, TrainingSessionStatus } from './operations';
+import type { CheckInMethod } from './schemas/operations';
 
 export interface ApiErrorBody {
   error: {
@@ -42,6 +44,7 @@ export interface TenantDto {
   contactPhone: string | null;
   contactEmail: string | null;
   expiringSoonDays: number;
+  autoCheckoutHours: number;
 }
 
 export interface SessionDto {
@@ -275,6 +278,11 @@ export interface DashboardDto {
     renewalRate: number | null;
     renewalsDue: number;
     renewalsDone: number;
+    /** Visits today and members inside now. Null without attendance.read. */
+    checkInsToday: number | null;
+    presentNow: number | null;
+    /** Expenses dated in the range (not void). Null without expenses.read and finance.view. */
+    expenses: Money | null;
   };
   /** Last 6 months ending with the month of range.to, net of refunds. */
   collectionsByMonth: { month: string; amount: Money }[];
@@ -406,4 +414,237 @@ export interface ImportJobDto {
   createdBy: string | null;
   createdAt: string;
   finishedAt: string | null;
+}
+
+// ------------------------------------------------------------------------------ Phase 4
+
+export interface EligibilityDto {
+  eligible: boolean;
+  problem: EligibilityProblem | null;
+  message: string;
+  subscription: { id: string; planName: string; endDate: CalendarDate; daysLeft: number } | null;
+  balanceDue: Money;
+  /** The member's visit in progress, if any (at any branch). */
+  openVisit: { id: string; branchName: string; checkInAt: string } | null;
+}
+
+/** A member as the front desk sees them: enough to recognise them, nothing more. */
+export interface CheckInMemberDto {
+  id: string;
+  memberCode: string;
+  fullName: string;
+  /** Last 4 digits only. */
+  phoneLast4: string;
+  homeBranchName: string;
+}
+
+export interface CheckInCandidateDto extends CheckInMemberDto {
+  eligibility: EligibilityDto;
+}
+
+export interface CheckInDto {
+  id: string;
+  member: CheckInMemberDto;
+  branch: { id: string; name: string };
+  checkInAt: string;
+  checkOutAt: string | null;
+  checkOutSource: 'STAFF' | 'AUTO' | null;
+  /** Minutes inside; null while the visit is open. */
+  durationMinutes: number | null;
+  method: CheckInMethod;
+  planName: string | null;
+  overrideReason: string | null;
+  overriddenProblem: string | null;
+  recordedBy: string | null;
+}
+
+export interface CheckInResultDto {
+  checkIn: CheckInDto;
+  eligibility: EligibilityDto;
+}
+
+export interface PresentNowDto {
+  items: CheckInDto[];
+  /** Visits open longer than the auto check-out window are not counted as present. */
+  autoCheckoutHours: number;
+}
+
+export interface AttendanceListDto extends Paginated<CheckInDto> {
+  summary: { visits: number; uniqueMembers: number; overridden: number };
+}
+
+export interface AttendanceStatsDto {
+  from: CalendarDate;
+  to: CalendarDate;
+  visits: number;
+  uniqueMembers: number;
+  averageMinutes: number | null;
+  /** Visits per day, every day of the range included. */
+  daily: { date: CalendarDate; visits: number }[];
+  /** heatmap[weekday 0=Mon..6=Sun][hour 0..23], by check-in time in the gym's timezone. */
+  heatmap: number[][];
+  byHour: number[];
+}
+
+export interface MemberCardDto {
+  memberId: string;
+  memberCode: string;
+  fullName: string;
+  gymName: string;
+  cardVersion: number;
+  issuedAt: string | null;
+  token: string;
+  /** The token as an SVG QR code. */
+  qrSvg: string;
+}
+
+export interface MemberAttendanceDto {
+  visitsThisMonth: number;
+  visitsLast30Days: number;
+  lastVisitAt: string | null;
+  items: CheckInDto[];
+}
+
+export interface TrainerShiftDto {
+  id: string;
+  weekday: number;
+  branchId: string;
+  branchName: string;
+  start: string;
+  end: string;
+}
+
+export interface TrainerListItemDto {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  specializations: string[];
+  homeBranch: { id: string; name: string };
+  isActive: boolean;
+  activeClients: number;
+  sessionsThisMonth: number;
+  /** Null for viewers without finance.view. */
+  monthlySalary: Money | null;
+  sessionRate: Money | null;
+  linkedUser: { id: string; name: string; email: string } | null;
+}
+
+export interface TrainerDetailDto extends TrainerListItemDto {
+  bio: string;
+  joinedOn: CalendarDate;
+  shifts: TrainerShiftDto[];
+  /** Whether the viewer is this trainer (signed in with the linked login). */
+  isSelf: boolean;
+}
+
+export interface TrainerAssignmentDto {
+  id: string;
+  member: { id: string; memberCode: string; fullName: string };
+  trainerId: string;
+  trainerName: string;
+  startDate: CalendarDate;
+  endDate: CalendarDate | null;
+  notes: string;
+}
+
+export interface TrainingSessionDto {
+  id: string;
+  trainerId: string;
+  member: { id: string; memberCode: string; fullName: string } | null;
+  branch: { id: string; name: string };
+  date: CalendarDate;
+  startTime: string | null;
+  durationMinutes: number;
+  status: TrainingSessionStatus;
+  notes: string;
+  /** Null for viewers without finance.view. */
+  rate: Money | null;
+  paid: boolean;
+}
+
+export interface TrainerPayoutDto {
+  id: string;
+  month: string;
+  salary: Money;
+  sessionCount: number;
+  sessionAmount: Money;
+  adjustment: Money;
+  adjustmentNote: string;
+  total: Money;
+  paidOn: CalendarDate;
+  method: string;
+  expenseId: string;
+  voidedAt: string | null;
+  voidReason: string | null;
+  recordedBy: string | null;
+  createdAt: string;
+}
+
+/** A trainer's month: what is owed and what was paid. */
+export interface TrainerPayStatementDto {
+  month: string;
+  salary: Money;
+  completedUnpaid: { count: number; amount: Money };
+  scheduled: number;
+  /** What a payout recorded now would come to (before any adjustment). */
+  due: Money;
+  payout: TrainerPayoutDto | null;
+  history: TrainerPayoutDto[];
+}
+
+export interface ExpenseCategoryDto {
+  id: string;
+  name: string;
+  systemKey: string | null;
+  isActive: boolean;
+  expenseCount: number;
+}
+
+export interface ExpenseAttachmentDto {
+  id: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+  createdAt: string;
+}
+
+export interface ExpenseDto {
+  id: string;
+  branch: { id: string; name: string };
+  category: { id: string; name: string };
+  amount: Money;
+  expenseDate: CalendarDate;
+  vendor: string;
+  method: string;
+  reference: string;
+  notes: string;
+  recordedBy: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+  /** Set when the expense is a trainer payout: edit or void it from the trainer's page. */
+  payout: { id: string; trainerId: string; trainerName: string; month: string } | null;
+  attachments: ExpenseAttachmentDto[];
+  createdAt: string;
+}
+
+export interface ExpenseListDto extends Paginated<ExpenseDto> {
+  summary: { total: Money; count: number; byCategory: { categoryId: string; name: string; total: Money }[] };
+}
+
+export interface StaffDetailDto extends StaffDto {
+  phone: string | null;
+  activeSessions: number;
+  trainerProfile: { id: string; fullName: string } | null;
+  /** This calendar month, in the gym's timezone. */
+  thisMonth: {
+    membersRegistered: number;
+    membershipsSold: number;
+    paymentsRecorded: number;
+    /** Null for viewers without finance.view. */
+    amountCollected: Money | null;
+    checkInsRecorded: number;
+  };
+  /** Null for viewers without audit.read. */
+  recentActivity: AuditLogDto[] | null;
 }

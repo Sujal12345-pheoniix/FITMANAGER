@@ -54,6 +54,15 @@ const CONSTRAINT_ERRORS: [string, () => AppError][] = [
     'Member_tenantId_phone_live_key',
     () => conflict('Another member already uses this phone number', 'PHONE_IN_USE', { phone: ['Already in use'] }),
   ],
+  ['CheckIn_one_open_per_member', () => conflict('This member is already checked in', 'ALREADY_CHECKED_IN')],
+  [
+    'TrainerAssignment_one_open_per_member',
+    () => conflict('This member already has a trainer. End that assignment first.', 'TRAINER_ALREADY_ASSIGNED'),
+  ],
+  [
+    'TrainerPayout_one_live_per_month',
+    () => conflict('Pay for this month is already recorded. Void it first to record it again.', 'PAYOUT_EXISTS'),
+  ],
   ['_check', () => conflict('This change would leave the records inconsistent', 'INTEGRITY_CONFLICT')],
 ];
 

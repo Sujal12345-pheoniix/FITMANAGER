@@ -83,8 +83,33 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done and verified
 - Real SMS/WhatsApp sending needs your MSG91 DLT registration and Meta business verification; until then those channels show "Simulated" in development and "Not set up" in production.
 - The browser checks wrote demo data to the Neon development database (members M00004–M00007, a few emails in the log).
 
-## Phase 4 — Daily operations
-Attendance (manual + rotating-QR check-in, check-out, open-check-in constraint, eligibility, override + audit, auto-close job, live "present now", peak hours), trainers (profiles, assignments, schedules, compensation), expenses (categories, attachments), staff management screens.
+## Phase 4 — Daily operations ✅ (2026-12-07)
+- [x] Check-in desk (`/check-in`): desk branch picker (remembered per user), search by name / phone / member ID with eligibility on every result, camera QR scan (jsQR) and USB-scanner input, check-in, check-out, success banner with any balance due, live "Inside now" list
+- [x] Eligibility enforced on the server (membership covers today, not frozen/cancelled/suspended, plan sold at the branch); managers can let a member in with a written reason (`attendance.override`), recorded on the visit and in the audit log
+- [x] One open visit per member (partial unique index); auto check-out after the gym's `autoCheckoutHours` (worker job every 5 min, closed at the end of the window); setting in Gym settings
+- [x] Printable check-in cards: signed QR (`FMC1…`), credit-card print size, reissue with a reason (old card stops working) — chosen over a rotating code until the Phase 5 member app
+- [x] Attendance page: visits, members who came, inside now, busiest hour, daily and by-hour charts, weekday × hour heatmap (with hover readout and a screen-reader table), visit log with filters; member Attendance tab and check-in button on the member page
+- [x] Trainers: profiles (optionally linked to a staff login), specializations, home branch, activate/deactivate (refused while they have clients), client assignments (one trainer per member at a time), weekly schedule with overlap checks, session log (scheduled / completed / cancelled / no-show; a linked trainer logs only their own)
+- [x] Trainer pay: monthly salary + per-session rate (rate copied onto each session), monthly statement, payout with bonus/deduction and reason, idempotent, booked as a "Trainer pay" expense, paid sessions locked, void (frees the sessions and voids the expense); pay hidden without `finance.view`
+- [x] Expenses: categories (8 starters, add / rename / hide; built-in "Trainer pay" locked), record / edit (audited) / void with reason, totals and by-category split, filters, bill attachments (JPEG/PNG/PDF by file signature, 5 MB, 5 per expense, photo metadata removed, served with a sandboxing CSP)
+- [x] Staff detail page (`/settings/team/[id]`): this month's work under that login (members, memberships, payments, amount collected, check-ins), recent audit activity, sessions count, "Sign out everywhere"
+- [x] Dashboard: check-ins today, inside now, expenses, collected − expenses
+- [x] Navigation: Check-in first under Front desk; new Operations section (Attendance, Trainers, Expenses)
+- [x] Tests: 21 operations integration tests (check-in and eligibility, override audit, concurrent check-in, branch scoping, desk search without full phone numbers, auto check-out, stats, cards incl. forged/foreign/replaced, trainers, schedules, assignments, own-sessions rule, payouts incl. idempotent replay and void, expenses, categories, uploads and metadata stripping, staff page and sign-out) + shared unit tests. Totals: 126 shared + 108 API, all passing.
+- [x] Verified in the browser against Neon: desk search → check-in with balance banner → override → check-out; attendance charts and heatmap; card page and typed card token; trainer create (linked login) → assign → log session → pay statement → payout with deduction → "View expense"; expense with bill upload → void → categories; staff page; gym setting validation; dashboard tiles; 375 px mobile layout
+
+### Phase 4 known issues / follow-ups
+- **Uploads are stored on local disk** (`STORAGE_DIR`). Fine for development, not for production (lost on redeploy). An S3-compatible driver behind the existing `Storage` interface is a Phase 8 item.
+- Camera scanning could not be tested in the browser pane (no camera access there); typed and USB-scanner card tokens were tested. Try the camera on a phone or laptop before relying on it.
+- No unattended kiosk mode yet (a member scanning their own card at the door). The rotating member-app code comes in Phase 5.
+- Visits use the gym's timezone; the per-branch timezone override is still unused (same as Phase 2).
+- Trainers see the same member fields as other staff with `members.read`; field-level hiding of member contact details for trainers is not done.
+- Commission-based trainer pay is not supported (salary + per-session only).
+- No current role has `trainers.manage` without `finance.view`, so the code path that hides pay from such a role is covered only at the read level, not by an update test.
+- **Neon latency** again: a payout takes ~15 s and desk search 4–8 s from here. Co-locating the API and database (Phase 8) fixes this.
+- Fixed during verification: a gym whose first expense category came from a trainer payout never got the starter categories (regression test added).
+- The browser checks wrote demo data to the Neon development database (trainer Kabir Singh with a December payout, one voided expense with a bill, a "Water" category, "Marketing" hidden, a few visits).
+- Playwright is still waiting for your go-ahead on the browser download (~150 MB).
 
 ## Phase 5 — Member experience (PWA)
 Member invite + login, home with countdown, digital card with QR, payment history + receipts, outstanding balance, attendance history, renewal requests (→ staff queue, optional Razorpay checkout), trainer & workout schedule, notifications, support requests, installable PWA + web push.

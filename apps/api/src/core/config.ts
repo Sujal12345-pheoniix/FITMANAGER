@@ -43,6 +43,14 @@ const envSchema = z.object({
   /** Echoed back when Meta verifies the webhook URL. */
   WHATSAPP_VERIFY_TOKEN: optionalString,
   WHATSAPP_API_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v21.0'),
+
+  /**
+   * Signs printed check-in cards. Kept apart from SESSION_SECRET so rotating that one does not
+   * void every card. Required in production; development derives one from SESSION_SECRET.
+   */
+  CARD_SECRET: z.string().min(32, 'CARD_SECRET must be at least 32 characters').optional(),
+  /** Local folder for uploaded files (expense bills). An S3-compatible driver replaces it in Phase 8. */
+  STORAGE_DIR: z.string().default('uploads'),
 });
 
 export type Config = z.infer<typeof envSchema>;
@@ -55,6 +63,9 @@ function load(): Config {
   }
   if (parsed.data.NODE_ENV === 'production' && parsed.data.MESSAGING_SIMULATE) {
     throw new Error('MESSAGING_SIMULATE=true is not allowed in production');
+  }
+  if (parsed.data.NODE_ENV === 'production' && !parsed.data.CARD_SECRET) {
+    throw new Error('CARD_SECRET is required in production');
   }
   return parsed.data;
 }

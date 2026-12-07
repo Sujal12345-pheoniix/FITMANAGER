@@ -200,9 +200,25 @@ Implementation: `packages/shared/src/date.ts`. It is dependency-free: calendar m
 - QR: the member card holds a **signed, rotating token** (HMAC of memberId + time window), not the raw member ID. The staff scanner or kiosk posts it to the server.
 - Open check-ins are auto-closed after N hours (tenant setting) by a job.
 
+**As built (Phase 4).**
+- **Check-in cards are printed, signed and reissuable, not rotating (yet).** The QR holds `FMC1.<memberId>.<version>.<signature>`: an HMAC-SHA256 (truncated to 132 bits) over gym, member and `Member.cardVersion`, keyed by `CARD_SECRET` (required in production; derived from `SESSION_SECRET` in development). Reissuing a card, with a reason that goes to the audit log, bumps the version, so a lost or shared card stops working at once. A static card suits gyms without a member app; the rotating code arrives with the Phase 5 member app and uses the same scanner and endpoint. The desk scans with the device camera (jsQR in the browser) or with a USB scanner typing into the search box.
+- **Eligibility** is one function (`eligibilityOf` in the attendance service) used by the desk search, the member page and the check-in itself, so what staff see is what the server enforces. An unpaid balance is shown but never blocks entry.
+- **Constraints.** A partial unique index allows one open visit per member (two desks checking in at once: one wins, the other gets `ALREADY_CHECKED_IN`). CHECK constraints keep check-out after check-in, a check-out source on every closed visit, and a non-blank override reason.
+- **Auto check-out.** The worker's `close-visits` job (every 5 minutes) closes visits older than the gym's `autoCheckoutHours` (1–24, default 4) at the end of the window, not at the time the job happens to run, with source `AUTO`.
+- **Reporting dates.** Each visit stores its `localDate` in the gym's timezone at check-in, so daily counts and the weekday × hour heatmap never shift with the server's clock.
+
 ### ADR-12 Files and images
 
 Uploads go to S3-compatible storage (Cloudinary or R2) through **presigned uploads**. The server validates MIME type and size, strips EXIF, and serves through the CDN. Images are never stored in Postgres. In development, storage is a local folder behind the same interface.
+
+**As built (Phase 4).** Expense bills are the first uploads. The browser sends the raw bytes (`application/octet-stream`, up to 5 MB, 5 files per expense) to the API instead of a presigned URL, because the server must inspect and clean every file before storing it: the type is decided from the file's leading bytes (JPEG, PNG or PDF only; the browser's claimed type is ignored), and JPEG APP1/APP13/comment segments and PNG text/EXIF chunks are removed, so photo location data never reaches storage. Files go through a `Storage` interface; the only driver so far writes to a git-ignored local folder (`STORAGE_DIR`), which **is not suitable for production** (lost on redeploy, single server). The S3-compatible driver is a Phase 8 item. Files are served through the API, after the permission check, with `X-Content-Type-Options: nosniff`, a sandboxing CSP and a cleaned file name.
+
+### Trainers and pay (Phase 4)
+
+- A `Trainer` is a profile, optionally linked to a staff login (role `TRAINER`). The linked trainer can log sessions for their own clients only.
+- **Pay = monthly salary + a per-session rate**, chosen over commission for the first version. The rate is copied onto each session when it is logged, so a later rate change never rewrites past sessions. Only completed sessions count.
+- **A payout is an expense.** Recording a month's pay creates one `TrainerPayout` and one `Expense` in the built-in "Trainer pay" category in the same transaction, and marks the counted sessions paid (they are then locked). A partial unique index allows one live payout per trainer and month; the endpoint takes an idempotency key. Voiding the payout voids its expense and frees the sessions; the expense itself cannot be edited or voided on its own.
+- Pay figures (salary, rates, statements) need `finance.view` as well as trainer access. Without it the API hides them and keeps the stored values on update.
 
 ### ADR-13 Observability and operations
 
@@ -244,8 +260,8 @@ All primary keys are UUID v7 (time-ordered, index-friendly). Every table has `cr
 | **IdempotencyKey** | tenantId, key, requestHash, responseSnapshot, expiresAt | unique (tenantId, key) |
 | **WebhookEvent** | provider, eventId, payload, signatureValid, processedAt | unique (provider, eventId) |
 | **CheckIn** | see ADR-11 | partial unique open check-in |
-| **Trainer** | tenantId, userId?, name, phone, specializations[], compensation model | — |
-| **Expense** | tenantId, branchId, category, amount, date, vendor, note, attachmentUrl, recordedBy | index (tenantId, date) |
+| **Trainer** (+ TrainerShift, TrainerAssignment, TrainingSession, TrainerPayout) | tenantId, userId?, name, phone, specializations[], homeBranchId, monthlySalary, sessionRate | one open assignment per member; one live payout per trainer and month; overlapping shifts refused |
+| **Expense** (+ ExpenseCategory, ExpenseAttachment) | tenantId, branchId, categoryId, amount, expenseDate, vendor, method, reference, notes, voidedAt/voidReason, recordedBy | index (tenantId, expenseDate); amount > 0; void needs a reason; category names unique per gym |
 | **NotificationTemplate / NotificationRule / Notification** | see ADR-10 | unique dedupeKey |
 | **AuditLog** | see ADR-13 | index (tenantId, at) |
 | **PlatformPlan / TenantUsage** | Phase 7 | — |

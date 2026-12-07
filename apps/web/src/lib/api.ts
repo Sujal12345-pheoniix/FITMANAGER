@@ -67,12 +67,57 @@ async function request<T>(method: Method, path: string, body?: unknown, opts: Re
   return data as T;
 }
 
+async function toApiError(res: Response): Promise<ApiError> {
+  const data = (await res.json().catch(() => null)) as ApiErrorBody | null;
+  const err = data?.error;
+  return new ApiError(res.status, err?.code ?? 'HTTP_ERROR', err?.message ?? `Request failed (${res.status})`, err?.fields, err?.requestId);
+}
+
+/** Sends a file as the raw request body; its name travels URL-encoded in X-File-Name. */
+async function upload<T>(path: string, file: File): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name),
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
+      credentials: 'same-origin',
+      body: file,
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the server. Check your connection and try again.');
+  }
+  if (!res.ok) {
+    if (res.status === 413) throw new ApiError(413, 'FILE_TOO_LARGE', 'That file is too large');
+    throw await toApiError(res);
+  }
+  return (await res.json()) as T;
+}
+
+/** Downloads a protected file (sent with the session cookie) as a Blob. */
+async function blob(path: string): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, { credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the server. Check your connection and try again.');
+  }
+  if (!res.ok) throw await toApiError(res);
+  return res.blob();
+}
+
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('POST', path, body ?? {}, opts),
   patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
   delete: <T = void>(path: string) => request<T>('DELETE', path),
+  upload,
+  blob,
 };
 
 /** A fresh key for one user action (e.g. one opening of a payment dialog). */

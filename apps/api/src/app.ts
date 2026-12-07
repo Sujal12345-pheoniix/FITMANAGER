@@ -9,10 +9,12 @@ import { csrfProtection, loadSession } from './core/auth';
 import { config, isTest } from './core/config';
 import { AppError, errorHandler, notFoundHandler } from './core/errors';
 import { logger } from './core/logger';
+import { attendanceRouter } from './modules/attendance/attendance.routes';
 import { auditRouter } from './modules/audit/audit.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { branchesRouter } from './modules/branches/branches.routes';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes';
+import { expensesRouter } from './modules/expenses/expenses.routes';
 import { healthRouter } from './modules/health/health.routes';
 import { importsRouter } from './modules/members/imports.routes';
 import { membersRouter } from './modules/members/members.routes';
@@ -23,6 +25,7 @@ import { plansRouter } from './modules/plans/plans.routes';
 import { subscriptionsRouter } from './modules/subscriptions/subscriptions.routes';
 import { staffRouter } from './modules/staff/staff.routes';
 import { tenantRouter } from './modules/tenant/tenant.routes';
+import { trainersRouter } from './modules/trainers/trainers.routes';
 
 const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -84,6 +87,9 @@ export function createApp() {
   api.use('/dashboard', dashboardRouter);
   api.use('/messaging', messagingRouter);
   api.use('/member-imports', importsRouter);
+  api.use('/attendance', attendanceRouter);
+  api.use('/trainers', trainersRouter);
+  api.use('/expenses', expensesRouter);
 
   app.use('/api/v1', api);
   app.use(notFoundHandler);

@@ -17,6 +17,7 @@ import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { canAccessBranch, requirePermission, tenantContext } from '../../core/auth';
 import { badRequest, forbidden } from '../../core/errors';
+import type { TenantDb } from '../../core/tenant-db';
 import { moneyOut, toDbDate } from '../../lib/db-values';
 import { paymentInclude, subscriptionInclude, toPaymentDto, toSubscriptionDto } from '../billing/billing.dto';
 import { opContext, type OpContext, visibleBranchIds } from '../billing/billing.service';
@@ -48,6 +49,24 @@ function memberScopeSql(ctx: OpContext, branchId?: string): Prisma.Sql {
   if (visible) parts.push(Prisma.sql`m."homeBranchId" = ANY(${visible}::uuid[])`);
   if (branchId) parts.push(Prisma.sql`m."homeBranchId" = ${branchId}::uuid`);
   return Prisma.join(parts, ' AND ');
+}
+
+/** Attendance and expense figures, each only for users allowed to see them. */
+async function operationsKpis(db: TenantDb, ctx: OpContext, from: CalendarDate, to: CalendarDate, branchId?: string) {
+  const visible = visibleBranchIds(ctx);
+  const branch = branchId ? { branchId } : visible ? { branchId: { in: visible } } : {};
+  const perms = ctx.auth.permissions;
+  const attendance = perms.has('attendance.read');
+  const money = perms.has('expenses.read') && perms.has('finance.view');
+  const staleBefore = new Date(Date.now() - ctx.auth.tenant.autoCheckoutHours * 3_600_000);
+  const [today, present, spent] = await Promise.all([
+    attendance ? db.checkIn.count({ where: { ...branch, localDate: toDbDate(ctx.today) } }) : null,
+    attendance ? db.checkIn.count({ where: { ...branch, checkOutAt: null, checkInAt: { gte: staleBefore } } }) : null,
+    money
+      ? db.expense.aggregate({ where: { ...branch, voidedAt: null, expenseDate: { gte: toDbDate(from), lte: toDbDate(to) } }, _sum: { amount: true } })
+      : null,
+  ]);
+  return { checkInsToday: today, presentNow: present, expenses: spent ? moneyOut(spent._sum.amount ?? 0) : null };
 }
 
 dashboardRouter.get('/', requirePermission('dashboard.view'), async (req, res) => {
@@ -212,6 +231,7 @@ dashboardRouter.get('/', requirePermission('dashboard.view'), async (req, res) =
   const renewalsDone = Number(renewal[0]?.done ?? 0);
   const sub = (s: Parameters<typeof toSubscriptionDto>[0]) => toSubscriptionDto(s, ctx.today, ctx.expiringSoonDays);
 
+  const ops = await operationsKpis(db, ctx, from, to, q.branchId);
   const body: DashboardDto = {
     today: ctx.today,
     canViewFinance: canFinance,
@@ -228,6 +248,7 @@ dashboardRouter.get('/', requirePermission('dashboard.view'), async (req, res) =
       renewalRate: renewalsDue > 0 ? Math.round((renewalsDone / renewalsDue) * 1000) / 10 : null,
       renewalsDue,
       renewalsDone,
+      ...ops,
     },
     collectionsByMonth,
     registrationsByMonth: months.map((month) => ({ month, count: regMap.get(month) ?? 0 })),

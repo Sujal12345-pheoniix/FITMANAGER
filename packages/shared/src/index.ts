@@ -15,3 +15,5 @@ export * from './schemas/members';
 export * from './messaging';
 export * from './schemas/messaging';
 export * from './member-import';
+export * from './operations';
+export * from './schemas/operations';

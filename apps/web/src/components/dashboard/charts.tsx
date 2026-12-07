@@ -44,14 +44,23 @@ export function ColumnChart({
   title,
   valueHeader,
   height = 220,
+  tickInterval = 0,
+  periodHeader = 'Period',
+  labelAt = 'last',
 }: {
   data: ColumnDatum[];
   /** Accessible name; the card title says the same visually. */
   title: string;
   valueHeader: string;
   height?: number;
+  /** Axis labels to skip between shown ones (0 = label every column). */
+  tickInterval?: number;
+  periodHeader?: string;
+  /** Which single column carries its value: the latest one, or the peak. */
+  labelAt?: 'last' | 'max';
 }) {
-  const lastIndex = data.length - 1;
+  const maxValue = Math.max(...data.map((d) => d.value));
+  const lastIndex = labelAt === 'last' ? data.length - 1 : data.findIndex((d) => d.value === maxValue && d.value > 0);
   const allZero = data.every((d) => d.value === 0);
   return (
     <figure className="m-0">
@@ -64,7 +73,7 @@ export function ColumnChart({
               tickLine={false}
               axisLine={{ stroke: GRID }}
               tick={{ fill: TEXT_MUTED, fontSize: 12 }}
-              interval={0}
+              interval={tickInterval}
             />
             <YAxis
               width={48}
@@ -84,7 +93,7 @@ export function ColumnChart({
               activeBar={{ fill: SERIES_HOVER }}
               isAnimationActive={false}
             >
-              {/* Selective label: only the latest period carries its value. */}
+              {/* Selective label: only the latest (or the peak) column carries its value. */}
               <LabelList
                 dataKey="display"
                 position="top"
@@ -104,7 +113,7 @@ export function ColumnChart({
         <caption>{title}</caption>
         <thead>
           <tr>
-            <th scope="col">Period</th>
+            <th scope="col">{periodHeader}</th>
             <th scope="col">{valueHeader}</th>
           </tr>
         </thead>

@@ -7,23 +7,11 @@ import { Input } from '@/components/ui/form';
 import { Card, EmptyState, ErrorState, LoadingRows, NoAccess, PageHeader } from '@/components/ui/primitives';
 import { DataTable, Pagination, type Column } from '@/components/ui/table';
 import { errorMessage } from '@/lib/api';
+import { actionLabel } from '@/lib/audit';
 import { useAuditLogs } from '@/lib/queries';
 import { useApp } from '@/lib/session';
 import { formatDateTime } from '@/lib/utils';
 
-const ACTION_LABELS: Record<string, string> = {
-  'auth.login': 'Signed in',
-  'auth.logout': 'Signed out',
-  'auth.password_changed': 'Changed password',
-  'auth.password_reset': 'Reset password',
-  'branch.created': 'Added a branch',
-  'branch.updated': 'Updated a branch',
-  'staff.invited': 'Invited a team member',
-  'staff.invite_resent': 'Resent an invitation',
-  'staff.invite_accepted': 'Accepted an invitation',
-  'staff.updated': 'Changed a team member',
-  'tenant.settings_updated': 'Changed gym settings',
-};
 
 export default function AuditPage() {
   const { can, session } = useApp();
@@ -57,7 +45,7 @@ export default function AuditPage() {
       header: 'What',
       cell: (r) => (
         <div>
-          <p className="text-ink">{ACTION_LABELS[r.action] ?? r.action}</p>
+          <p className="text-ink">{actionLabel(r.action)}</p>
           <p className="font-mono text-xs text-ink-faint">{r.action}</p>
           <p className="mt-0.5 text-xs text-ink-muted sm:hidden">{formatDateTime(r.at, session.tenant?.timezone)}</p>
         </div>

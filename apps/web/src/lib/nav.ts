@@ -1,15 +1,19 @@
 import type { Permission } from '@fitmanager/shared';
 import {
   Building2,
+  CalendarCheck,
   CalendarClock,
+  Dumbbell,
   Layers,
   LayoutDashboard,
   MessagesSquare,
   ReceiptText,
+  ScanLine,
   ScrollText,
   Settings,
   UserCog,
   Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -30,10 +34,19 @@ export const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Front desk',
     items: [
+      { href: '/check-in', label: 'Check-in', icon: ScanLine, permission: 'attendance.mark' },
       { href: '/members', label: 'Members', icon: Users, permission: 'members.read' },
       { href: '/subscriptions', label: 'Memberships', icon: CalendarClock, permission: 'subscriptions.read' },
       { href: '/payments', label: 'Payments', icon: ReceiptText, permission: 'payments.read' },
       { href: '/messages', label: 'Messages', icon: MessagesSquare, permission: 'notifications.read' },
+    ],
+  },
+  {
+    section: 'Operations',
+    items: [
+      { href: '/attendance', label: 'Attendance', icon: CalendarCheck, permission: 'attendance.read' },
+      { href: '/trainers', label: 'Trainers', icon: Dumbbell, permission: 'trainers.read' },
+      { href: '/expenses', label: 'Expenses', icon: Wallet, permission: 'expenses.read' },
     ],
   },
   {

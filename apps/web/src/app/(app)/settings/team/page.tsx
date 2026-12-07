@@ -11,6 +11,7 @@ import {
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, MailCheck, MailWarning, Pencil, UserPlus, Users } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Controller, useForm, type Control } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -330,7 +331,9 @@ export default function TeamPage() {
       cell: (m) => (
         <div className="min-w-0">
           <p className="truncate font-medium text-ink">
-            {m.name}
+            <Link href={`/settings/team/${m.membershipId}`} className="hover:text-brand-700 hover:underline">
+              {m.name}
+            </Link>
             {m.userId === session.user.id && <span className="ml-1.5 text-xs font-normal text-ink-muted">(you)</span>}
           </p>
           <p className="truncate text-xs text-ink-muted">{m.email}</p>

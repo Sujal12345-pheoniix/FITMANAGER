@@ -52,37 +52,41 @@ enum AuthTokenType {
 }
 
 model Tenant {
-  id               String       @id @default(uuid(7)) @db.Uuid
-  name             String
-  slug             String       @unique
-  status           TenantStatus @default(ACTIVE)
-  timezone         String       @default("Asia/Kolkata")
-  currency         String       @default("INR") @db.Char(3)
-  contactPhone     String?
-  contactEmail     String?
-  expiringSoonDays Int          @default(7)
+  id                String       @id @default(uuid(7)) @db.Uuid
+  name              String
+  slug              String       @unique
+  status            TenantStatus @default(ACTIVE)
+  timezone          String       @default("Asia/Kolkata")
+  currency          String       @default("INR") @db.Char(3)
+  contactPhone      String?
+  contactEmail      String?
+  expiringSoonDays  Int          @default(7)
   /// Counters for human-readable numbers, incremented with UPDATE ... RETURNING.
-  memberSeq        Int          @default(0)
-  receiptSeq       Int          @default(0)
+  memberSeq         Int          @default(0)
+  receiptSeq        Int          @default(0)
   /// Prefix for receipt numbers, e.g. IT → IT-000123.
-  receiptPrefix    String       @default("RCPT")
+  receiptPrefix     String       @default("RCPT")
   /// Daily reminders run once per local day, after this local hour.
-  remindersEnabled Boolean      @default(true)
-  reminderHour     Int          @default(9)
+  remindersEnabled  Boolean      @default(true)
+  reminderHour      Int          @default(9)
   /// Calling code for member phones saved without one (91 = India).
-  phoneCountryCode String       @default("91")
-  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+  phoneCountryCode  String       @default("91")
+  /// Visits still open this many hours after check-in are closed by the worker (ADR-11).
+  autoCheckoutHours Int          @default(4)
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
 
-  branches     Branch[]
-  memberships  TenantMembership[]
-  auditLogs    AuditLog[]
-  sessions     Session[]
-  plans        MembershipPlan[]
-  members      Member[]
-  templates    NotificationTemplate[]
-  reminderRuns ReminderRun[]
-  importJobs   ImportJob[]
+  branches          Branch[]
+  memberships       TenantMembership[]
+  auditLogs         AuditLog[]
+  sessions          Session[]
+  plans             MembershipPlan[]
+  members           Member[]
+  templates         NotificationTemplate[]
+  reminderRuns      ReminderRun[]
+  importJobs        ImportJob[]
+  trainers          Trainer[]
+  expenseCategories ExpenseCategory[]
 }
 
 model Branch {
@@ -104,6 +108,11 @@ model Branch {
   members            Member[]
   subscriptions      Subscription[]
   payments           Payment[]
+  checkIns           CheckIn[]
+  trainers           Trainer[]
+  trainerShifts      TrainerShift[]
+  trainingSessions   TrainingSession[]
+  expenses           Expense[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -139,6 +148,9 @@ model User {
   refundsRecorded   Refund[]
   notificationsSent Notification[]
   importJobs        ImportJob[]
+  checkInsRecorded  CheckIn[]                @relation("CheckInRecordedBy")
+  expensesRecorded  Expense[]                @relation("ExpenseRecordedBy")
+  trainerProfiles   Trainer[]
 }
 
 /// A user's access to one gym (tenant), with a role and branch scope.
@@ -364,18 +376,24 @@ model Member {
   whatsappOptOutAt      DateTime? @db.Timestamptz(3)
   /// Promotions go only to members who agreed to receive them.
   marketingOptIn        Boolean   @default(false)
+  /// Printed check-in card. Reissuing bumps the version, which voids every older card.
+  cardVersion           Int       @default(1)
+  cardIssuedAt          DateTime? @db.Timestamptz(3)
   importJobId           String?   @db.Uuid
   createdById           String?   @db.Uuid
   createdAt             DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  homeBranch    Branch         @relation(fields: [tenantId, homeBranchId], references: [tenantId, id], onDelete: Restrict)
-  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  subscriptions Subscription[]
-  payments      Payment[]
-  ledger        LedgerEntry[]
-  notifications Notification[]
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  homeBranch         Branch              @relation(fields: [tenantId, homeBranchId], references: [tenantId, id], onDelete: Restrict)
+  createdBy          User?               @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  subscriptions      Subscription[]
+  payments           Payment[]
+  ledger             LedgerEntry[]
+  notifications      Notification[]
+  checkIns           CheckIn[]
+  trainerAssignments TrainerAssignment[]
+  trainingSessions   TrainingSession[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberCode])
@@ -442,6 +460,7 @@ model Subscription {
   adjustments SubscriptionAdjustment[]
   payments    Payment[]
   ledger      LedgerEntry[]
+  checkIns    CheckIn[]
 
   @@unique([tenantId, id])
   @@index([tenantId, memberId, startDate])
@@ -765,4 +784,252 @@ model ImportJob {
 
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
+}
+
+// ------------------------------------------------------------------ Phase 4: daily operations
+
+enum CheckInMethod {
+  MANUAL
+  QR
+}
+
+/// Who ended a visit: staff at the desk, or the job that closes visits left open (ADR-11).
+enum CheckOutSource {
+  STAFF
+  AUTO
+}
+
+/// One visit. At most one open visit per member (partial unique index in SQL).
+model CheckIn {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  tenantId          String          @db.Uuid
+  branchId          String          @db.Uuid
+  memberId          String          @db.Uuid
+  /// The membership that allowed entry; null when staff overrode the check.
+  subscriptionId    String?         @db.Uuid
+  checkInAt         DateTime        @default(now()) @db.Timestamptz(3)
+  /// The gym's calendar date of the visit, for daily counts.
+  localDate         DateTime        @db.Date
+  checkOutAt        DateTime?       @db.Timestamptz(3)
+  checkOutSource    CheckOutSource?
+  method            CheckInMethod
+  /// Set when staff let the member in although the eligibility check failed.
+  overrideReason    String?
+  /// The problem that was overridden, e.g. "Membership expired on 3 Dec 2026".
+  overriddenProblem String?
+  recordedById      String?         @db.Uuid
+  checkedOutById    String?         @db.Uuid
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+
+  member       Member        @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [tenantId, subscriptionId], references: [tenantId, id], onDelete: Restrict)
+  recordedBy   User?         @relation("CheckInRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, checkInAt])
+  @@index([tenantId, memberId, checkInAt])
+  @@index([tenantId, localDate])
+}
+
+model Trainer {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @db.Uuid
+  /// Optional link to a staff login, so the trainer sees their own clients and sessions.
+  userId          String?  @db.Uuid
+  fullName        String
+  phone           String
+  email           String?
+  specializations String[] @default([])
+  bio             String   @default("")
+  homeBranchId    String   @db.Uuid
+  joinedOn        DateTime @db.Date
+  /// Fixed pay per month. 0 = none.
+  monthlySalary   Decimal  @default(0) @db.Decimal(12, 2)
+  /// Pay per completed personal-training session. 0 = none.
+  sessionRate     Decimal  @default(0) @db.Decimal(12, 2)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user        User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  homeBranch  Branch              @relation(fields: [tenantId, homeBranchId], references: [tenantId, id], onDelete: Restrict)
+  shifts      TrainerShift[]
+  assignments TrainerAssignment[]
+  sessions    TrainingSession[]
+  payouts     TrainerPayout[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@index([tenantId, homeBranchId])
+}
+
+/// Weekly working hours. weekday: 1 = Monday … 7 = Sunday. Minutes from local midnight.
+model TrainerShift {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @db.Uuid
+  trainerId   String   @db.Uuid
+  branchId    String   @db.Uuid
+  weekday     Int
+  startMinute Int
+  endMinute   Int
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  trainer Trainer @relation(fields: [tenantId, trainerId], references: [tenantId, id], onDelete: Cascade)
+  branch  Branch  @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, trainerId])
+}
+
+/// A member's personal trainer over a period. One open assignment per member (partial unique in SQL).
+model TrainerAssignment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @db.Uuid
+  trainerId   String    @db.Uuid
+  memberId    String    @db.Uuid
+  startDate   DateTime  @db.Date
+  /// Inclusive last day; null while the assignment is current.
+  endDate     DateTime? @db.Date
+  notes       String    @default("")
+  createdById String?   @db.Uuid
+  endedById   String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  trainer Trainer @relation(fields: [tenantId, trainerId], references: [tenantId, id], onDelete: Restrict)
+  member  Member  @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, trainerId])
+  @@index([tenantId, memberId])
+}
+
+enum TrainingSessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+/// A personal-training session. Completed sessions are paid at the rate snapshotted here.
+model TrainingSession {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  tenantId        String                @db.Uuid
+  trainerId       String                @db.Uuid
+  memberId        String?               @db.Uuid
+  branchId        String                @db.Uuid
+  date            DateTime              @db.Date
+  startMinute     Int?
+  durationMinutes Int                   @default(60)
+  status          TrainingSessionStatus @default(SCHEDULED)
+  /// The trainer's per-session rate when the session was logged.
+  rate            Decimal               @db.Decimal(12, 2)
+  notes           String                @default("")
+  /// Set when the month's pay is recorded; a paid session can no longer change.
+  payoutId        String?               @db.Uuid
+  recordedById    String?               @db.Uuid
+  createdAt       DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime              @updatedAt @db.Timestamptz(3)
+
+  trainer Trainer        @relation(fields: [tenantId, trainerId], references: [tenantId, id], onDelete: Restrict)
+  member  Member?        @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  branch  Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  payout  TrainerPayout? @relation(fields: [tenantId, payoutId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, trainerId, date])
+  @@index([tenantId, memberId])
+}
+
+/// A month's pay for one trainer, recorded as an expense. One live payout per trainer and month
+/// (partial unique in SQL).
+model TrainerPayout {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @db.Uuid
+  trainerId      String    @db.Uuid
+  /// First day of the month paid for.
+  month          DateTime  @db.Date
+  salary         Decimal   @db.Decimal(12, 2)
+  sessionCount   Int
+  sessionAmount  Decimal   @db.Decimal(12, 2)
+  /// Bonus (+) or deduction (−).
+  adjustment     Decimal   @default(0) @db.Decimal(12, 2)
+  adjustmentNote String    @default("")
+  total          Decimal   @db.Decimal(12, 2)
+  expenseId      String    @db.Uuid
+  voidedAt       DateTime? @db.Timestamptz(3)
+  voidReason     String?
+  recordedById   String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+
+  trainer  Trainer           @relation(fields: [tenantId, trainerId], references: [tenantId, id], onDelete: Restrict)
+  expense  Expense           @relation(fields: [tenantId, expenseId], references: [tenantId, id], onDelete: Restrict)
+  sessions TrainingSession[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, expenseId])
+  @@index([tenantId, trainerId, month])
+}
+
+model ExpenseCategory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @db.Uuid
+  name      String
+  /// Built-in categories the app writes to (e.g. TRAINER_PAY); they cannot be renamed or turned off.
+  systemKey String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  expenses Expense[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@unique([tenantId, systemKey])
+}
+
+/// Money paid out by the gym. Never deleted: a mistake is voided with a reason.
+model Expense {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  tenantId     String        @db.Uuid
+  branchId     String        @db.Uuid
+  categoryId   String        @db.Uuid
+  amount       Decimal       @db.Decimal(12, 2)
+  expenseDate  DateTime      @db.Date
+  vendor       String        @default("")
+  method       PaymentMethod
+  reference    String        @default("")
+  notes        String        @default("")
+  recordedById String?       @db.Uuid
+  voidedAt     DateTime?     @db.Timestamptz(3)
+  voidReason   String?
+  voidedById   String?       @db.Uuid
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  category    ExpenseCategory     @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  recordedBy  User?               @relation("ExpenseRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  attachments ExpenseAttachment[]
+  payouts     TrainerPayout[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, expenseDate])
+  @@index([tenantId, categoryId])
+}
+
+/// A bill or receipt photo. The file lives in storage (ADR-12), never in the database.
+model ExpenseAttachment {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @db.Uuid
+  expenseId    String   @db.Uuid
+  storageKey   String   @unique
+  fileName     String
+  contentType  String
+  size         Int
+  uploadedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  expense Expense @relation(fields: [tenantId, expenseId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, expenseId])
 }

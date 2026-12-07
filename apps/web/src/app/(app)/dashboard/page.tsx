@@ -1,6 +1,6 @@
 'use client';
 
-import type { DashboardDto, MemberListItemDto, PaymentDto, SubscriptionDto } from '@fitmanager/shared';
+import { compareMoney, sumMoney, type DashboardDto, type MemberListItemDto, type PaymentDto, type SubscriptionDto } from '@fitmanager/shared';
 import { ArrowRight, Layers, UserPlus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -195,6 +195,24 @@ function Body({ d, currency }: { d: DashboardDto; currency: string }) {
           {!d.canViewFinance && <Tile label="Total members" value={k.totalMembers} />}
         </div>
       </div>
+
+      {(k.checkInsToday !== null || k.expenses !== null) && (
+        <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {k.checkInsToday !== null && <Tile label="Check-ins today" value={k.checkInsToday} href={can('attendance.read') ? '/attendance' : undefined} />}
+          {k.presentNow !== null && (
+            <Tile label="Inside now" value={k.presentNow} sub="Visits not yet checked out" href={can('attendance.mark') ? '/check-in' : '/attendance'} />
+          )}
+          {k.expenses !== null && <Tile label="Expenses" value={money(k.expenses, currency)} sub={rangeLabel} href="/expenses" />}
+          {k.expenses !== null && k.collected !== null && (
+            <Tile
+              label="Collected − expenses"
+              value={money(sumMoney([k.collected, `-${k.expenses}`]), currency)}
+              sub="Cash in minus cash out, this range"
+              tone={compareMoney(k.collected, k.expenses) < 0 ? 'danger' : undefined}
+            />
+          )}
+        </div>
+      )}
 
       <div className="mb-6 grid gap-4 lg:grid-cols-2">
         {d.canViewFinance && (

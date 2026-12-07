@@ -2,9 +2,11 @@
 
 import type { MemberDetailDto, PaymentDto, SubscriptionDto } from '@fitmanager/shared';
 import * as Tabs from '@radix-ui/react-tabs';
-import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarPlus, IndianRupee, MessageSquarePlus, Pencil, ReceiptText, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarPlus, IdCard, IndianRupee, MessageSquarePlus, Pencil, ReceiptText, RotateCcw, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { use, useState } from 'react';
+import { MemberAttendanceTab, MemberCheckInButton, MemberTrainerLine } from '@/components/attendance/member-attendance';
 import { PaymentDialog, RefundDialog, RenewDialog } from '@/components/billing/dialogs';
 import { Countdown, MemberStatusBadge, PaymentStatusBadge, SubscriptionStatusBadge } from '@/components/billing/status';
 import { SubscriptionActions } from '@/components/billing/subscription-actions';
@@ -202,6 +204,7 @@ function ProfileTab({ member }: { member: MemberDetailDto }) {
 export default function MemberPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { can, session } = useApp();
+  const router = useRouter();
   const member = useMember(id);
   const [renewing, setRenewing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -250,8 +253,10 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
             {m.totalDue !== '0.00' && <span className="font-medium text-warn-700"> · {money(m.totalDue, currency)} due</span>}
           </p>
           {m.suspended && m.suspendedReason && <p className="mt-1 text-sm text-danger-700">Suspended: {m.suspendedReason}</p>}
+          {can('trainers.read') && <MemberTrainerLine memberId={m.id} />}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {can('attendance.mark') && !m.archived && <MemberCheckInButton member={m} />}
           {can('members.write') && !m.archived && (
             <Button variant="secondary" onClick={() => setEditing(true)}>
               <Pencil /> Edit
@@ -265,6 +270,7 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
           <ActionMenu
             label="More member actions"
             actions={[
+              { label: 'Check-in card', icon: <IdCard />, onSelect: () => router.push(`/members/${m.id}/card`), hidden: !can('members.write') || m.archived },
               { label: 'Send message', icon: <MessageSquarePlus />, onSelect: () => setMessaging(true), hidden: !can('notifications.send') || m.archived },
               { label: 'Suspend', icon: <Ban />, danger: true, onSelect: () => setStateAction('suspend'), hidden: !can('members.archive') || m.suspended || m.archived },
               { label: 'Lift suspension', icon: <ShieldCheck />, onSelect: () => setStateAction('unsuspend'), hidden: !can('members.archive') || !m.suspended },
@@ -283,6 +289,7 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
               {[
                 ['memberships', 'Memberships'],
                 ...(can('payments.read') ? [['payments', 'Payments']] : []),
+                ...(can('attendance.read') ? [['attendance', 'Attendance']] : []),
                 ...(can('notifications.read') ? [['messages', 'Messages']] : []),
                 ['profile', 'Profile'],
               ].map(([value, label]) => (
@@ -301,6 +308,11 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
             {can('payments.read') && (
               <Tabs.Content value="payments">
                 <PaymentsTab memberId={m.id} currency={currency} />
+              </Tabs.Content>
+            )}
+            {can('attendance.read') && (
+              <Tabs.Content value="attendance">
+                <MemberAttendanceTab memberId={m.id} />
               </Tabs.Content>
             )}
             {can('notifications.read') && (

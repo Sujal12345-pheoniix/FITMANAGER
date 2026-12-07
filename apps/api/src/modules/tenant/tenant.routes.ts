@@ -18,6 +18,7 @@ export function toTenantDto(t: Tenant): TenantDto {
     contactPhone: t.contactPhone,
     contactEmail: t.contactEmail,
     expiringSoonDays: t.expiringSoonDays,
+    autoCheckoutHours: t.autoCheckoutHours,
   };
 }
 
@@ -40,6 +41,7 @@ tenantRouter.patch('/', requirePermission('settings.manage'), async (req, res) =
         contactPhone: input.contactPhone ?? null,
         contactEmail: input.contactEmail ?? null,
         expiringSoonDays: input.expiringSoonDays,
+        ...(input.autoCheckoutHours !== undefined && { autoCheckoutHours: input.autoCheckoutHours }),
       },
     });
     await audit(

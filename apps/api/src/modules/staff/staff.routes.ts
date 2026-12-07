@@ -14,6 +14,16 @@ staffRouter.post('/invite', requirePermission('staff.manage'), async (req, res) 
   res.status(201).json(await service.inviteStaff(req, tenantContext(req), input));
 });
 
+staffRouter.get('/:id', requirePermission('staff.read'), async (req, res) => {
+  const id = uuidSchema.parse(req.params.id);
+  res.json(await service.staffDetail(tenantContext(req), id));
+});
+
+staffRouter.post('/:id/sign-out', requirePermission('staff.manage'), async (req, res) => {
+  const id = uuidSchema.parse(req.params.id);
+  res.json(await service.signOutEverywhere(req, tenantContext(req), id));
+});
+
 staffRouter.patch('/:id', requirePermission('staff.manage'), async (req, res) => {
   const id = uuidSchema.parse(req.params.id);
   const input = staffUpdateSchema.parse(req.body);
