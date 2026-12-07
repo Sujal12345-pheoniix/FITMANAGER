@@ -66,15 +66,23 @@ model Tenant {
   receiptSeq       Int          @default(0)
   /// Prefix for receipt numbers, e.g. IT → IT-000123.
   receiptPrefix    String       @default("RCPT")
+  /// Daily reminders run once per local day, after this local hour.
+  remindersEnabled Boolean      @default(true)
+  reminderHour     Int          @default(9)
+  /// Calling code for member phones saved without one (91 = India).
+  phoneCountryCode String       @default("91")
   createdAt        DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
 
-  branches    Branch[]
-  memberships TenantMembership[]
-  auditLogs   AuditLog[]
-  sessions    Session[]
-  plans       MembershipPlan[]
-  members     Member[]
+  branches     Branch[]
+  memberships  TenantMembership[]
+  auditLogs    AuditLog[]
+  sessions     Session[]
+  plans        MembershipPlan[]
+  members      Member[]
+  templates    NotificationTemplate[]
+  reminderRuns ReminderRun[]
+  importJobs   ImportJob[]
 }
 
 model Branch {
@@ -129,6 +137,8 @@ model User {
   adjustments       SubscriptionAdjustment[]
   paymentsRecorded  Payment[]
   refundsRecorded   Refund[]
+  notificationsSent Notification[]
+  importJobs        ImportJob[]
 }
 
 /// A user's access to one gym (tenant), with a role and branch scope.
@@ -348,6 +358,13 @@ model Member {
   suspendedReason       String?
   archivedAt            DateTime? @db.Timestamptz(3)
   archivedReason        String?
+  /// Channel opt-outs (null = reminders and receipts allowed). Set by staff or by a STOP reply.
+  emailOptOutAt         DateTime? @db.Timestamptz(3)
+  smsOptOutAt           DateTime? @db.Timestamptz(3)
+  whatsappOptOutAt      DateTime? @db.Timestamptz(3)
+  /// Promotions go only to members who agreed to receive them.
+  marketingOptIn        Boolean   @default(false)
+  importJobId           String?   @db.Uuid
   createdById           String?   @db.Uuid
   createdAt             DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
@@ -358,6 +375,7 @@ model Member {
   subscriptions Subscription[]
   payments      Payment[]
   ledger        LedgerEntry[]
+  notifications Notification[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberCode])
@@ -544,4 +562,207 @@ model IdempotencyKey {
 
   @@unique([tenantId, key])
   @@index([createdAt])
+}
+
+// ------------------------------------------------------------------------------- messaging (ADR-10)
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum NotificationCategory {
+  TRANSACTIONAL
+  REMINDER
+  MARKETING
+}
+
+/// SENT = accepted by the provider. SIMULATED = a development provider; nothing was delivered.
+enum NotificationStatus {
+  PENDING
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  SKIPPED
+  SIMULATED
+}
+
+enum NotificationTrigger {
+  MEMBERSHIP_EXPIRY
+  PAYMENT_DUE
+  BIRTHDAY
+  MEMBER_WELCOME
+  PAYMENT_RECEIVED
+}
+
+enum ImportStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model NotificationTemplate {
+  id                 String               @id @default(uuid(7)) @db.Uuid
+  tenantId           String               @db.Uuid
+  name               String
+  channel            NotificationChannel
+  category           NotificationCategory
+  subject            String               @default("")
+  body               String
+  /// WhatsApp: approved template name. SMS: provider/DLT template ID. Empty for email.
+  providerTemplateId String               @default("")
+  language           String               @default("en")
+  isActive           Boolean              @default(true)
+  createdById        String?              @db.Uuid
+  createdAt          DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  rules         NotificationRule[]
+  notifications Notification[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name, channel])
+}
+
+model NotificationRule {
+  id         String              @id @default(uuid(7)) @db.Uuid
+  tenantId   String              @db.Uuid
+  name       String
+  trigger    NotificationTrigger
+  /// Expiry: days relative to the end date (−7 = a week before). Payment due: days after the start.
+  offsetDays Int                 @default(0)
+  templateId String              @db.Uuid
+  isEnabled  Boolean             @default(true)
+  createdAt  DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime            @updatedAt @db.Timestamptz(3)
+
+  template      NotificationTemplate @relation(fields: [tenantId, templateId], references: [tenantId, id], onDelete: Restrict)
+  notifications Notification[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, trigger, offsetDays, templateId])
+}
+
+/// The outbox. A row is written (deduplicated by dedupeKey) before anything is queued, so a
+/// Redis outage delays a message but never loses or duplicates it.
+model Notification {
+  id                String               @id @default(uuid(7)) @db.Uuid
+  tenantId          String               @db.Uuid
+  memberId          String?              @db.Uuid
+  ruleId            String?              @db.Uuid
+  templateId        String?              @db.Uuid
+  channel           NotificationChannel
+  category          NotificationCategory
+  /// Email address or international phone number.
+  recipient         String
+  subject           String               @default("")
+  body              String
+  /// [{ name, value }] in placeholder order: WhatsApp takes the values positionally, SMS by name.
+  params            Json                 @default("[]")
+  providerTemplate  String               @default("")
+  language          String               @default("en")
+  status            NotificationStatus   @default(PENDING)
+  skipReason        String?
+  provider          String?
+  providerMessageId String?
+  attempts          Int                  @default(0)
+  /// Claimed by a worker until this time; stops two workers sending the same message.
+  lockedUntil       DateTime?            @db.Timestamptz(3)
+  lastError         String?
+  dedupeKey         String
+  triggeredById     String?              @db.Uuid
+  scheduledFor      DateTime             @default(now()) @db.Timestamptz(3)
+  queuedAt          DateTime?            @db.Timestamptz(3)
+  sentAt            DateTime?            @db.Timestamptz(3)
+  deliveredAt       DateTime?            @db.Timestamptz(3)
+  readAt            DateTime?            @db.Timestamptz(3)
+  failedAt          DateTime?            @db.Timestamptz(3)
+  createdAt         DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime             @updatedAt @db.Timestamptz(3)
+
+  member      Member?               @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  rule        NotificationRule?     @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: Restrict)
+  template    NotificationTemplate? @relation(fields: [tenantId, templateId], references: [tenantId, id], onDelete: Restrict)
+  triggeredBy User?                 @relation(fields: [triggeredById], references: [id], onDelete: SetNull)
+  events      NotificationEvent[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, memberId, createdAt])
+  @@index([status, scheduledFor])
+  @@index([provider, providerMessageId])
+}
+
+/// Delivery log: every attempt and provider status update.
+model NotificationEvent {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  tenantId       String             @db.Uuid
+  notificationId String             @db.Uuid
+  status         NotificationStatus
+  detail         String             @default("")
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+
+  notification Notification @relation(fields: [tenantId, notificationId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([tenantId, notificationId, createdAt])
+}
+
+/// Provider webhooks, stored before processing. A repeated delivery of the same event is ignored.
+model WebhookEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  provider    String
+  eventId     String
+  payload     Json
+  processedAt DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([provider, eventId])
+}
+
+/// One row per gym per local day: the daily reminder scan ran (or is running).
+model ReminderRun {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @db.Uuid
+  localDate  DateTime  @db.Date
+  created    Int       @default(0)
+  startedAt  DateTime  @default(now()) @db.Timestamptz(3)
+  finishedAt DateTime? @db.Timestamptz(3)
+  error      String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, localDate])
+}
+
+model ImportJob {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  tenantId    String       @db.Uuid
+  fileName    String
+  branchId    String       @db.Uuid
+  status      ImportStatus @default(QUEUED)
+  /// The uploaded file, kept only until the import finishes.
+  csv         String?
+  totalRows   Int          @default(0)
+  createdRows Int          @default(0)
+  skippedRows Int          @default(0)
+  /// [{ row, field?, message }], capped.
+  errors      Json         @default("[]")
+  error       String?
+  createdById String?      @db.Uuid
+  startedAt   DateTime?    @db.Timestamptz(3)
+  finishedAt  DateTime?    @db.Timestamptz(3)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdBy User?  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
 }

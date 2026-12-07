@@ -254,5 +254,11 @@ export async function getMemberDetail(tx: TenantTx, ctx: OpContext, id: string):
     createdAt: member.createdAt.toISOString(),
     subscriptions: subs.map((s) => toSubscriptionDto(s, ctx.today, ctx.expiringSoonDays)),
     nextRenewalStart: renewalStartDate(latestEnd, ctx.today),
+    communication: {
+      email: member.emailOptOutAt === null,
+      sms: member.smsOptOutAt === null,
+      whatsapp: member.whatsappOptOutAt === null,
+      marketing: member.marketingOptIn,
+    },
   };
 }

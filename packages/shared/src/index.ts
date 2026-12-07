@@ -12,3 +12,6 @@ export * from './schemas/tenant';
 export * from './schemas/plans';
 export * from './schemas/billing';
 export * from './schemas/members';
+export * from './messaging';
+export * from './schemas/messaging';
+export * from './member-import';

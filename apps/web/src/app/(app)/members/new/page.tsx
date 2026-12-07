@@ -9,10 +9,10 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm, type Path } from 'react-hook-form';
 import { toast } from 'sonner';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { emptySale, SaleSection, saleBody, salePreview, type SaleDraft } from '@/components/billing/sale-section';
 import { Button } from '@/components/ui/button';
-import { Field, FormError, Input, Select } from '@/components/ui/form';
+import { Checkbox, Field, FormError, Input, Select } from '@/components/ui/form';
 import { Card, CardHeader, NoAccess, PageHeader } from '@/components/ui/primitives';
 import { nested, toActionErrors } from '@/lib/action-errors';
 import { api, newIdempotencyKey } from '@/lib/api';
@@ -20,7 +20,7 @@ import { invalidateBilling, usePlans } from '@/lib/billing-queries';
 import { titleCase } from '@/lib/utils';
 import { useApp } from '@/lib/session';
 
-const formSchema = memberProfileSchema.extend({ joinedOn: calendarDateSchema });
+const formSchema = memberProfileSchema.extend({ joinedOn: calendarDateSchema, marketingOptIn: z.boolean() });
 type FormInput = z.input<typeof formSchema>;
 type FormOutput = z.output<typeof formSchema>;
 
@@ -69,6 +69,7 @@ export default function NewMemberPage() {
       homeBranchId: defaultBranch,
       notes: '',
       joinedOn: today,
+      marketingOptIn: false,
     },
   });
   const homeBranchId = watch('homeBranchId');
@@ -174,6 +175,12 @@ export default function NewMemberPage() {
             <Field label="Notes" error={errors.notes?.message} className="sm:col-span-2">
               {(p) => <Input {...p} placeholder="Goals, medical notes, how they heard about you…" {...register('notes')} />}
             </Field>
+            <Checkbox
+              className="sm:col-span-2"
+              label="Agrees to receive offers and promotions"
+              hint="Reminders and receipts are sent either way, unless the member opts out later."
+              {...register('marketingOptIn')}
+            />
           </div>
         </Card>
 

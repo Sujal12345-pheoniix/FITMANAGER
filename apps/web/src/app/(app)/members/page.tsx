@@ -1,7 +1,7 @@
 'use client';
 
 import { MEMBER_STATUS_FILTERS, type MemberListItemDto, type MemberListQuery } from '@fitmanager/shared';
-import { Download, Search, UserPlus, Users } from 'lucide-react';
+import { Download, Search, Upload, UserPlus, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
@@ -114,6 +114,13 @@ function MembersPageInner() {
         description="Everyone registered at your gym, with their current membership."
         actions={
           <>
+            {can('members.import') && (
+              <Button variant="secondary" asChild>
+                <Link href="/members/import">
+                  <Upload /> Import
+                </Link>
+              </Button>
+            )}
             {can('members.export') && (
               <Button variant="secondary" asChild>
                 <a href={exportHref} download>

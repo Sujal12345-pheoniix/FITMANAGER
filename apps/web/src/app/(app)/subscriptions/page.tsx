@@ -1,13 +1,14 @@
 'use client';
 
 import { renewalStartDate, type SubscriptionDto, type SubscriptionFilter } from '@fitmanager/shared';
-import { CalendarClock, RotateCcw, Search } from 'lucide-react';
+import { CalendarClock, MessageSquarePlus, RotateCcw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { RenewDialog } from '@/components/billing/dialogs';
 import { Countdown, SubscriptionStatusBadge } from '@/components/billing/status';
 import { SubscriptionActions } from '@/components/billing/subscription-actions';
+import { SendMessageDialog } from '@/components/messaging/send-dialog';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/form';
 import { Card, EmptyState, ErrorState, LoadingRows, NoAccess, PageHeader } from '@/components/ui/primitives';
@@ -49,6 +50,7 @@ function SubscriptionsPageInner() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [renewing, setRenewing] = useState<SubscriptionDto | null>(null);
+  const [messaging, setMessaging] = useState(false);
   const q = useDebounced(search.trim());
   const currency = session.tenant?.currency ?? 'INR';
   const today = session.tenant!.today;
@@ -130,7 +132,18 @@ function SubscriptionsPageInner() {
 
   return (
     <>
-      <PageHeader title="Memberships" description="Every membership sold, with expiry and balance. Renew in one click." />
+      <PageHeader
+        title="Memberships"
+        description="Every membership sold, with expiry and balance. Renew in one click."
+        actions={
+          can('notifications.send') &&
+          filter !== 'all' && (
+            <Button variant="secondary" onClick={() => setMessaging(true)}>
+              <MessageSquarePlus /> Message these members
+            </Button>
+          )
+        }
+      />
       <Card>
         <div className="flex gap-1.5 overflow-x-auto border-b border-line px-4 py-3" role="tablist" aria-label="Filter memberships">
           {FILTERS.map((f) => (
@@ -191,6 +204,16 @@ function SubscriptionsPageInner() {
             nextRenewalStart: renewalStartDate(renewing.effectiveEndDate, today),
             hasHistory: true,
           }}
+        />
+      )}
+      {messaging && filter !== 'all' && (
+        <SendMessageDialog
+          open
+          onOpenChange={setMessaging}
+          recipients={{ subscriptionFilter: filter, ...(branchId !== 'all' && { branchId }) }}
+          recipientLabel={`Members in “${FILTERS.find((f) => f.value === filter)?.label}”${
+            branchId !== 'all' ? ` at ${session.branches.find((b) => b.id === branchId)?.name ?? 'this branch'}` : ''
+          } (the search box is not applied)`}
         />
       )}
     </>

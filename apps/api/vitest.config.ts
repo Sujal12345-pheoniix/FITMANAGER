@@ -26,6 +26,10 @@ export default defineConfig({
       SESSION_SECRET: 'test-secret-test-secret-test-secret-0123456789',
       WEB_ORIGIN: 'http://localhost:3000',
       LOG_LEVEL: 'silent',
+      // Messages are recorded as SIMULATED; tests swap in fake providers where they need to.
+      MESSAGING_SIMULATE: 'true',
+      WHATSAPP_APP_SECRET: 'test-app-secret',
+      WHATSAPP_VERIFY_TOKEN: 'test-verify-token',
     },
   },
 });

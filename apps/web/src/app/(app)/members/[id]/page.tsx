@@ -2,13 +2,15 @@
 
 import type { MemberDetailDto, PaymentDto, SubscriptionDto } from '@fitmanager/shared';
 import * as Tabs from '@radix-ui/react-tabs';
-import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarPlus, IndianRupee, Pencil, ReceiptText, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarPlus, IndianRupee, MessageSquarePlus, Pencil, ReceiptText, RotateCcw, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { PaymentDialog, RefundDialog, RenewDialog } from '@/components/billing/dialogs';
 import { Countdown, MemberStatusBadge, PaymentStatusBadge, SubscriptionStatusBadge } from '@/components/billing/status';
 import { SubscriptionActions } from '@/components/billing/subscription-actions';
 import { EditMemberDialog, MemberStateDialog } from '@/components/members/member-dialogs';
+import { MemberMessagesTab } from '@/components/messaging/member-messages';
+import { SendMessageDialog } from '@/components/messaging/send-dialog';
 import { Button } from '@/components/ui/button';
 import { ActionMenu } from '@/components/ui/menu';
 import { Badge, Card, CardHeader, EmptyState, ErrorState, LoadingRows, Skeleton } from '@/components/ui/primitives';
@@ -203,6 +205,7 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
   const member = useMember(id);
   const [renewing, setRenewing] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [messaging, setMessaging] = useState(false);
   const [stateAction, setStateAction] = useState<'suspend' | 'unsuspend' | 'archive' | 'restore' | null>(null);
   const currency = session.tenant?.currency ?? 'INR';
 
@@ -262,6 +265,7 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
           <ActionMenu
             label="More member actions"
             actions={[
+              { label: 'Send message', icon: <MessageSquarePlus />, onSelect: () => setMessaging(true), hidden: !can('notifications.send') || m.archived },
               { label: 'Suspend', icon: <Ban />, danger: true, onSelect: () => setStateAction('suspend'), hidden: !can('members.archive') || m.suspended || m.archived },
               { label: 'Lift suspension', icon: <ShieldCheck />, onSelect: () => setStateAction('unsuspend'), hidden: !can('members.archive') || !m.suspended },
               { label: 'Archive', icon: <Archive />, danger: true, onSelect: () => setStateAction('archive'), hidden: !can('members.archive') || m.archived },
@@ -279,6 +283,7 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
               {[
                 ['memberships', 'Memberships'],
                 ...(can('payments.read') ? [['payments', 'Payments']] : []),
+                ...(can('notifications.read') ? [['messages', 'Messages']] : []),
                 ['profile', 'Profile'],
               ].map(([value, label]) => (
                 <Tabs.Trigger
@@ -298,6 +303,11 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
                 <PaymentsTab memberId={m.id} currency={currency} />
               </Tabs.Content>
             )}
+            {can('notifications.read') && (
+              <Tabs.Content value="messages">
+                <MemberMessagesTab member={m} />
+              </Tabs.Content>
+            )}
             <Tabs.Content value="profile">
               <ProfileTab member={m} />
             </Tabs.Content>
@@ -312,6 +322,9 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
         member={{ id: m.id, fullName: m.fullName, homeBranchId: m.homeBranchId, nextRenewalStart: m.nextRenewalStart, hasHistory }}
       />
       <EditMemberDialog member={m} open={editing} onOpenChange={setEditing} />
+      {messaging && (
+        <SendMessageDialog open onOpenChange={setMessaging} recipients={{ memberIds: [m.id] }} recipientLabel={`${m.fullName} (${m.memberCode})`} />
+      )}
       <MemberStateDialog member={m} action={stateAction} onClose={() => setStateAction(null)} />
     </>
   );

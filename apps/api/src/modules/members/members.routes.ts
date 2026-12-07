@@ -1,6 +1,8 @@
 import {
   countdownLabel,
   memberArchiveSchema,
+  memberConsentSchema,
+  type MemberCommunicationDto,
   memberCreateSchema,
   memberListQuerySchema,
   memberSuspendSchema,
@@ -26,6 +28,7 @@ import {
   sellSubscription,
   type OpContext,
 } from '../billing/billing.service';
+import { emitMemberWelcome } from '../messaging/outbox';
 import { getMemberDetail, listMembers } from './members.service';
 
 export const membersRouter = Router();
@@ -140,6 +143,7 @@ membersRouter.post('/', requirePermission('members.write'), async (req, res) => 
           homeBranchId: input.homeBranchId,
           joinedOn: toDbDate(joinedOn),
           notes: input.notes,
+          marketingOptIn: input.marketingOptIn,
           createdById: ctx.userId,
         },
       })
@@ -150,6 +154,7 @@ membersRouter.post('/', requirePermission('members.write'), async (req, res) => 
       tx,
     );
     const sale = input.sale ? await sellSubscription(tx, ctx, member, input.sale) : null;
+    await emitMemberWelcome(tx, ctx, member.id);
     return { status: 201, body: { member: await getMemberDetail(tx, ctx, member.id), payment: sale?.payment ?? null } };
   });
 });
@@ -192,6 +197,43 @@ membersRouter.patch('/:id', requirePermission('members.write'), async (req, res)
     return getMemberDetail(tx, ctx, id);
   });
   res.json(detail);
+});
+
+/** Which messages the member gets. Opting out of a channel stops reminders and receipts on it too. */
+membersRouter.put('/:id/communication', requirePermission('members.write'), async (req, res) => {
+  const ctx = opContext(req);
+  const { db } = tenantContext(req);
+  const id = uuidSchema.parse(req.params.id);
+  const input = memberConsentSchema.parse(req.body);
+  const result = await inTransaction(db, async (tx) => {
+    const before = await tx.member.findUnique({ where: { id } });
+    if (!before) throw notFound('Member');
+    assertMemberVisible(ctx, before);
+    const now = new Date();
+    // Keep the original opt-out time while the member stays opted out.
+    const optOut = (allowed: boolean, prior: Date | null) => (allowed ? null : (prior ?? now));
+    const updated = await tx.member.update({
+      where: { id },
+      data: {
+        emailOptOutAt: optOut(input.email, before.emailOptOutAt),
+        smsOptOutAt: optOut(input.sms, before.smsOptOutAt),
+        whatsappOptOutAt: optOut(input.whatsapp, before.whatsappOptOutAt),
+        marketingOptIn: input.marketing,
+      },
+    });
+    await audit(
+      req,
+      { action: 'member.communication_updated', entityType: 'Member', entityId: id, metadata: { ...input } },
+      tx,
+    );
+    return {
+      email: updated.emailOptOutAt === null,
+      sms: updated.smsOptOutAt === null,
+      whatsapp: updated.whatsappOptOutAt === null,
+      marketing: updated.marketingOptIn,
+    } satisfies MemberCommunicationDto;
+  });
+  res.json(result);
 });
 
 /** Archive (soft delete). Refused while the member has a running membership or owes money. */

@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+const optionalString = z
+  .string()
+  .optional()
+  .transform((v) => v?.trim() || undefined);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -17,6 +22,27 @@ const envSchema = z.object({
   SESSION_IDLE_HOURS: z.coerce.number().int().positive().default(72),
   /** Absolute session lifetime in days. */
   SESSION_MAX_DAYS: z.coerce.number().int().positive().default(30),
+
+  /** Redis for the job queue. Without it, messages wait in the outbox and imports cannot run. */
+  REDIS_URL: optionalString,
+  /**
+   * Development only: channels without credentials record messages as SIMULATED instead of
+   * skipping them. Refused in production, so nothing there can look sent when it was not.
+   */
+  MESSAGING_SIMULATE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  /** MSG91 (SMS, India). Each SMS template also needs its DLT template ID. */
+  MSG91_AUTH_KEY: optionalString,
+  /** Meta WhatsApp Cloud API. */
+  WHATSAPP_TOKEN: optionalString,
+  WHATSAPP_PHONE_NUMBER_ID: optionalString,
+  /** Verifies X-Hub-Signature-256 on delivery webhooks. */
+  WHATSAPP_APP_SECRET: optionalString,
+  /** Echoed back when Meta verifies the webhook URL. */
+  WHATSAPP_VERIFY_TOKEN: optionalString,
+  WHATSAPP_API_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v21.0'),
 });
 
 export type Config = z.infer<typeof envSchema>;
@@ -26,6 +52,9 @@ function load(): Config {
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
+  }
+  if (parsed.data.NODE_ENV === 'production' && parsed.data.MESSAGING_SIMULATE) {
+    throw new Error('MESSAGING_SIMULATE=true is not allowed in production');
   }
   return parsed.data;
 }

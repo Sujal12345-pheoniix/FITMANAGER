@@ -58,8 +58,30 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done and verified
 - The browser checks wrote demo records (members M00001–M00003, receipts IT-000001–000003) to the Neon development database.
 - Dependency audit: existing advisories in transitive dev/runtime packages (nodemailer, postcss via Next, vitest/tinypool). Review in Phase 8, or earlier once fixed upstream.
 
-## Phase 3 — Automation
-Redis + BullMQ worker process; templates (with preview and variables), rules (enable/disable, offsets), dedupe-keyed notification outbox, channel adapters (email via SMTP real; WhatsApp/SMS/push adapters + `SIMULATED` dev providers), consent/opt-out, delivery log, retry, manual send, provider delivery webhooks, CSV import of members (queued, with validation report).
+## Phase 3 — Automation ✅ (2026-12-07)
+- [x] Redis + BullMQ worker process (`npm run dev:worker`): delivery, scheduler (reminders every 15 min, outbox sweep every minute) and import queues; graceful shutdown; the API keeps working without Redis (messages wait in the outbox)
+- [x] Templates: email / SMS / WhatsApp, transactional or promotion, `{{variable}}` placeholders with an insert picker, live preview with sample or real member values, problems shown before saving, 7 recommended templates in one click, provider template ID for SMS (DLT) and WhatsApp (Meta)
+- [x] Automations (rules): welcome, payment receipt, expiry (before / on / after, in days), balance due (days after start), birthday; enable/disable; templates filtered by what the trigger can fill in
+- [x] Dedupe-keyed outbox, written inside the sale transaction and queued after commit; claim lock, sweeper, 5 retries with exponential backoff
+- [x] Channels: real SMTP email (sent as the gym, replies to the gym), MSG91 SMS and WhatsApp Cloud API adapters, `SIMULATED` dev providers that never claim delivery
+- [x] Consent: per-channel opt-out and promotions opt-in on the member page and registration form, re-checked before sending, WhatsApp `STOP` handling
+- [x] Delivery log: filters (date range, status, channel, search), status totals, per-message history, retry for failed messages; member Messages tab
+- [x] Manual send: to one member or to everyone in a membership filter (e.g. pending payment), template or one-off email, preview with skip reasons before sending, idempotent
+- [x] WhatsApp delivery/read webhook with signature check and dedupe
+- [x] CSV member import: queued, day-first dates, header aliases, browser pre-check, per-row validation report, duplicate phones (in file and already registered)
+- [x] Tests: 17 messaging integration tests (templates/rules, event messages, delivery, claim race, retry, permanent failure, consent, reminders, manual send, webhooks, import) + CSV parser unit tests. Totals: 110 shared + 87 API, all passing.
+- [x] Verified in the browser and Mailpit: recommended templates, registration → welcome + receipt emails, one-off email, bulk "balance due" (1 sent, 3 skipped with reason), CSV import with report, settings, 375 px mobile layout
+
+### Phase 3 known issues / follow-ups
+- **Neon latency** again: registration with a payment and two event messages takes ~15–20 s locally, so the interactive transaction timeout was raised to 45 s. Co-locating the API and the database (Phase 8) fixes this properly.
+- SMS delivery receipts (MSG91 webhook) are not implemented; SMS stops at `SENT`.
+- Push and in-app notifications arrive with the member app in Phase 5.
+- The rate limiter still uses in-memory stores; move it to Redis in Phase 8.
+- Server-generated PDF receipts (as attachments) and the nightly ledger reconciliation job are not done yet (Phase 6 / Phase 8).
+- CSV import creates member profiles only; memberships are sold afterwards from each member's page so every payment gets a receipt. Imported members get no welcome message.
+- An automation that has already sent messages can be turned off but not deleted (its history stays linked).
+- Real SMS/WhatsApp sending needs your MSG91 DLT registration and Meta business verification; until then those channels show "Simulated" in development and "Not set up" in production.
+- The browser checks wrote demo data to the Neon development database (members M00004–M00007, a few emails in the log).
 
 ## Phase 4 — Daily operations
 Attendance (manual + rotating-QR check-in, check-out, open-check-in constraint, eligibility, override + audit, auto-close job, live "present now", peak hours), trainers (profiles, assignments, schedules, compensation), expenses (categories, attachments), staff management screens.

@@ -1,4 +1,11 @@
-import { forwardRef, useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import {
+  forwardRef,
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react';
 import { cn } from '@/lib/utils';
 
 const control =
@@ -69,3 +76,23 @@ export function FormError({ message }: { message?: string | null }) {
     </div>
   );
 }
+
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
+  ({ className, ...props }, ref) => <textarea ref={ref} className={cn(control, 'min-h-28 py-2 leading-relaxed', className)} {...props} />,
+);
+Textarea.displayName = 'Textarea';
+
+/** A labelled checkbox with an optional hint underneath. */
+export const Checkbox = forwardRef<
+  HTMLInputElement,
+  Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { label: ReactNode; hint?: ReactNode }
+>(({ label, hint, className, ...props }, ref) => (
+  <label className={cn('flex cursor-pointer items-start gap-2.5 text-sm', props.disabled && 'cursor-not-allowed opacity-60', className)}>
+    <input ref={ref} type="checkbox" className="mt-0.5 size-4 shrink-0 rounded border-line-strong accent-brand-600" {...props} />
+    <span>
+      <span className="font-medium text-ink">{label}</span>
+      {hint && <span className="block text-[13px] text-ink-muted">{hint}</span>}
+    </span>
+  </label>
+));
+Checkbox.displayName = 'Checkbox';

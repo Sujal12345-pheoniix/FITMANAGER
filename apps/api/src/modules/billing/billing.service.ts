@@ -37,6 +37,7 @@ import { audit } from '../../core/audit';
 import { canAccessBranch, tenantContext, type TenantRequestContext } from '../../core/auth';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../core/errors';
 import type { TenantTx } from '../../core/idempotency';
+import { emitPaymentReceived } from '../messaging/outbox';
 import { fromDbDate, moneyOut, toDbDate } from '../../lib/db-values';
 import {
   paymentInclude,
@@ -408,6 +409,7 @@ export async function recordPayment(
     },
     tx,
   );
+  await emitPaymentReceived(tx, ctx, payment.id);
   return loadPayment(tx, payment.id);
 }
 

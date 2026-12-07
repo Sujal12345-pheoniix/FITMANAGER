@@ -26,6 +26,8 @@ export const memberCreateSchema = memberProfileSchema.extend({
   joinedOn: calendarDateSchema.optional(),
   /** First membership sold at registration (optional). */
   sale: saleSchema.optional(),
+  /** The member agreed to receive promotions. Reminders and receipts do not need this. */
+  marketingOptIn: z.boolean().optional().default(false),
 });
 export type MemberCreateInput = z.input<typeof memberCreateSchema>;
 

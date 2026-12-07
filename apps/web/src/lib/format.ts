@@ -92,3 +92,8 @@ export function formatDateTimeShort(iso: string): string {
     new Date(iso),
   );
 }
+
+/** '3:45 pm' in the browser's timezone. */
+export function formatTime(iso: string): string {
+  return new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+}

@@ -11,6 +11,7 @@ import type { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { tenantContext } from './auth';
 import { AppError, badRequest } from './errors';
+import { discardAfterCommit, flushAfterCommit } from './queue';
 import { sha256 } from './security';
 import type { TenantDb } from './tenant-db';
 
@@ -23,9 +24,14 @@ export interface WriteResult<T> {
 
 const KEY_RE = /^[A-Za-z0-9_-]{8,100}$/;
 
-/** Interactive transaction with timeouts that suit a hosted (higher-latency) database. */
+/**
+ * Interactive transaction with timeouts that suit a hosted database. Each query inside is one
+ * network round trip, so a registration with a sale is ~45 sequential trips: about 1 s next to
+ * the database, but over 20 s from a developer laptop to a far-away region. Production should
+ * run the API in the database's region (see ROADMAP, Phase 8).
+ */
 export function inTransaction<T>(db: TenantDb, fn: (tx: TenantTx) => Promise<T>): Promise<T> {
-  return db.$transaction(fn, { maxWait: 10_000, timeout: 20_000 });
+  return db.$transaction(fn, { maxWait: 10_000, timeout: 45_000 });
 }
 
 export async function idempotentWrite<T>(
@@ -42,6 +48,7 @@ export async function idempotentWrite<T>(
   const requestHash = sha256(JSON.stringify({ route, body: req.body ?? null }));
 
   const result = await inTransaction(db, async (tx) => {
+    discardAfterCommit(req); // a retried transaction starts with a clean list
     if (key) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:${key}`}))`;
       const prior = await tx.idempotencyKey.findUnique({ where: { tenantId_key: { tenantId, key } } });
@@ -71,8 +78,13 @@ export async function idempotentWrite<T>(
       });
     }
     return { ...out, replayed: false };
+  }).catch((err: unknown) => {
+    discardAfterCommit(req);
+    throw err;
   });
 
+  // Committed: messages created by the write (receipts, welcome) can go to the queue now.
+  await flushAfterCommit(req);
   if (result.replayed) res.setHeader('Idempotent-Replayed', 'true');
   res.status(result.status).json(result.body);
 }

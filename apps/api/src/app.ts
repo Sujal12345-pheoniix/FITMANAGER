@@ -14,7 +14,10 @@ import { authRouter } from './modules/auth/auth.routes';
 import { branchesRouter } from './modules/branches/branches.routes';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes';
 import { healthRouter } from './modules/health/health.routes';
+import { importsRouter } from './modules/members/imports.routes';
 import { membersRouter } from './modules/members/members.routes';
+import { messagingRouter } from './modules/messaging/messaging.routes';
+import { webhooksRouter } from './modules/messaging/webhooks.routes';
 import { paymentsRouter } from './modules/payments/payments.routes';
 import { plansRouter } from './modules/plans/plans.routes';
 import { subscriptionsRouter } from './modules/subscriptions/subscriptions.routes';
@@ -42,7 +45,11 @@ export function createApp() {
     }),
   );
   app.use(helmet());
+  // Provider webhooks read the raw body to check its signature, so they come before the JSON parser.
+  app.use('/webhooks', webhooksRouter);
   app.use(cors({ origin: config.WEB_ORIGIN, credentials: true }));
+  // CSV uploads are larger than ordinary requests.
+  app.use('/api/v1/member-imports', express.json({ limit: '3mb' }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
@@ -75,6 +82,8 @@ export function createApp() {
   api.use('/subscriptions', subscriptionsRouter);
   api.use('/payments', paymentsRouter);
   api.use('/dashboard', dashboardRouter);
+  api.use('/messaging', messagingRouter);
+  api.use('/member-imports', importsRouter);
 
   app.use('/api/v1', api);
   app.use(notFoundHandler);

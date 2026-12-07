@@ -2,6 +2,7 @@
 import type { CalendarDate, DurationUnit } from './date';
 import type { MemberStatus, PaymentStatus, SubscriptionStatus } from './status';
 import type { Permission, PlatformRole, TenantRole } from './permissions';
+import type { NotificationCategory, NotificationChannel, NotificationStatus, NotificationTrigger } from './messaging';
 
 export interface ApiErrorBody {
   error: {
@@ -189,6 +190,8 @@ export interface MemberDetailDto extends MemberListItemDto {
   subscriptions: SubscriptionDto[];
   /** Suggested start date for the next renewal. */
   nextRenewalStart: CalendarDate;
+  /** Which messages the member gets (false = opted out). */
+  communication: MemberCommunicationDto;
 }
 
 export interface RefundDto {
@@ -282,4 +285,125 @@ export interface DashboardDto {
   overdue: SubscriptionDto[];
   recentPayments: PaymentDto[];
   recentMembers: MemberListItemDto[];
+}
+
+// ------------------------------------------------------------------------------- messaging
+
+export interface ChannelStatusDto {
+  channel: NotificationChannel;
+  /** A real provider has credentials. */
+  configured: boolean;
+  /** Development simulator: messages are recorded but nothing leaves the server. */
+  simulated: boolean;
+  provider: string | null;
+}
+
+export interface MessagingSettingsDto {
+  remindersEnabled: boolean;
+  reminderHour: number;
+  phoneCountryCode: string;
+  timezone: string;
+  channels: ChannelStatusDto[];
+  /** False when the API has no Redis: messages wait in the outbox until a worker picks them up. */
+  queueConnected: boolean;
+  recentRuns: { localDate: CalendarDate; created: number; finishedAt: string | null; error: string | null }[];
+}
+
+export interface TemplateDto {
+  id: string;
+  name: string;
+  channel: NotificationChannel;
+  category: NotificationCategory;
+  subject: string;
+  body: string;
+  providerTemplateId: string;
+  language: string;
+  isActive: boolean;
+  ruleCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RuleDto {
+  id: string;
+  name: string;
+  trigger: NotificationTrigger;
+  offsetDays: number;
+  /** "7 days before expiry". */
+  timing: string;
+  isEnabled: boolean;
+  template: { id: string; name: string; channel: NotificationChannel; isActive: boolean };
+  createdAt: string;
+}
+
+export interface NotificationDto {
+  id: string;
+  channel: NotificationChannel;
+  category: NotificationCategory;
+  status: NotificationStatus;
+  recipient: string;
+  subject: string;
+  /** Rendered text (for SMS/WhatsApp, as the provider template will show it). */
+  body: string;
+  skipReason: string | null;
+  lastError: string | null;
+  attempts: number;
+  provider: string | null;
+  member: { id: string; fullName: string; memberCode: string } | null;
+  source: { kind: 'rule' | 'manual'; name: string };
+  triggeredBy: string | null;
+  createdAt: string;
+  sentAt: string | null;
+  deliveredAt: string | null;
+  readAt: string | null;
+  failedAt: string | null;
+}
+
+export interface NotificationDetailDto extends NotificationDto {
+  providerMessageId: string | null;
+  providerTemplate: string;
+  params: { name: string; value: string }[];
+  events: { id: string; status: NotificationStatus; detail: string; createdAt: string }[];
+}
+
+export interface NotificationListDto extends Paginated<NotificationDto> {
+  /** Counts by status for the same filters (ignoring the status filter). */
+  summary: Partial<Record<NotificationStatus, number>>;
+}
+
+export interface SendPreviewDto {
+  recipients: number;
+  ready: number;
+  skipped: { reason: string; count: number }[];
+  sample: { member: string; recipient: string; subject: string; body: string } | null;
+}
+
+export interface SendResultDto {
+  created: number;
+  ready: number;
+  skipped: number;
+  /** False if the queue was unreachable: the messages wait in the outbox and are sent later. */
+  queued: boolean;
+}
+
+export interface MemberCommunicationDto {
+  email: boolean;
+  sms: boolean;
+  whatsapp: boolean;
+  marketing: boolean;
+}
+
+export interface ImportJobDto {
+  id: string;
+  fileName: string;
+  branch: { id: string; name: string };
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  totalRows: number;
+  createdRows: number;
+  skippedRows: number;
+  problems: { row: number; field?: string; message: string }[];
+  error: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  finishedAt: string | null;
 }

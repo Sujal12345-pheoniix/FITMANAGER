@@ -13,7 +13,7 @@ let passwordHash: string | undefined;
 
 export async function resetDb() {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE "IdempotencyKey","LedgerEntry","Refund","Payment","SubscriptionAdjustment","Subscription","Member","PlanBranch","MembershipPlan","AuditLog","AuthToken","Session","MembershipBranch","TenantMembership","Branch","User","Tenant" CASCADE',
+    'TRUNCATE "WebhookEvent","NotificationEvent","Notification","NotificationRule","NotificationTemplate","ReminderRun","ImportJob","IdempotencyKey","LedgerEntry","Refund","Payment","SubscriptionAdjustment","Subscription","Member","PlanBranch","MembershipPlan","AuditLog","AuthToken","Session","MembershipBranch","TenantMembership","Branch","User","Tenant" CASCADE',
   );
 }
 
@@ -86,6 +86,9 @@ export class Client {
   }
   put(url: string, body?: object) {
     return this.agent.put(url).set('Origin', ORIGIN).set('X-CSRF-Token', this.csrf).send(body);
+  }
+  delete(url: string) {
+    return this.agent.delete(url).set('Origin', ORIGIN).set('X-CSRF-Token', this.csrf);
   }
 }
 

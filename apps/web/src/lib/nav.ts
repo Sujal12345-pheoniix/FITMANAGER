@@ -4,6 +4,7 @@ import {
   CalendarClock,
   Layers,
   LayoutDashboard,
+  MessagesSquare,
   ReceiptText,
   ScrollText,
   Settings,
@@ -32,6 +33,7 @@ export const NAV: { section: string; items: NavItem[] }[] = [
       { href: '/members', label: 'Members', icon: Users, permission: 'members.read' },
       { href: '/subscriptions', label: 'Memberships', icon: CalendarClock, permission: 'subscriptions.read' },
       { href: '/payments', label: 'Payments', icon: ReceiptText, permission: 'payments.read' },
+      { href: '/messages', label: 'Messages', icon: MessagesSquare, permission: 'notifications.read' },
     ],
   },
   {
