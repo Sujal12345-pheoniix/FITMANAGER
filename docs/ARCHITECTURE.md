@@ -1,0 +1,259 @@
+# FitManager — Architecture Assessment (Phase 0)
+
+Status: **Draft for approval** · Date: 2026-12-07
+
+---
+
+## 1. Repository audit
+
+| Item | Finding |
+|---|---|
+| Existing code | **None.** `FITMANAGER/` is empty: no source, no config, no git history. This is a greenfield build, so no existing code needs preserving. |
+| Version control | Not a git repository. |
+| Node.js | v20.18.0 (npm 10.8.2). Meets Next.js 15 / Prisma 6 minimums (≥ 18.18). |
+| pnpm / yarn | Not set up (Corepack would download on first use). → Use **npm workspaces**. |
+| Docker | CLI v29.9 + Compose v5.7 installed, but **the daemon is not running**. |
+| PostgreSQL / Redis | Not installed locally. → Run them through Docker Compose, or use hosted dev instances. |
+| Python | Not installed (not needed). |
+
+**Phase 1 update:** development uses a Neon Postgres database (`DATABASE_URL` pooled, `DIRECT_URL` direct for migrations). Docker Compose provides the local Postgres for the automated tests (`fitmanager_test`), plus Redis and Mailpit.
+
+**Node version constraint:** Node 20 reached end of life in April 2026, and several current releases (Vite 7, Vitest 4+, Prisma 7, ESLint 10, Tailwind ≥ 4.3) need Node ≥ 20.19. Until the machine is upgraded, the repo pins TypeScript 5.9, Vitest 3 / Vite 6, Prisma 6, ESLint 9, Next.js 15.5 and Tailwind 4.2. **Upgrade to Node 24 LTS before Phase 8**, then lift these pins. Production images will use Node 24.
+
+**Conclusion:** we take the preferred stack from the brief as-is. There is no legacy to adapt to. The only environment blocker is a running database. Start Docker Desktop, or provide hosted Postgres and Redis URLs.
+
+---
+
+## 2. Architecture decisions
+
+Each decision is recorded with its reason so later phases don't re-litigate it.
+
+### ADR-01 Modular monolith in an npm-workspaces monorepo
+
+```
+fitmanager/
+├─ apps/
+│  ├─ api/            Express + TypeScript REST API, Prisma, BullMQ workers
+│  │  ├─ prisma/      schema.prisma, migrations/, seed.ts
+│  │  └─ src/
+│  │     ├─ core/     config, logger, errors, http, auth, tenancy context, audit
+│  │     ├─ modules/  auth, tenants, branches, users, members, plans,
+│  │     │            subscriptions, payments, attendance, trainers, expenses,
+│  │     │            notifications, reports, platform (super admin)
+│  │     │            └─ each: *.routes.ts, *.service.ts, *.repo.ts, *.schema.ts, *.test.ts
+│  │     ├─ jobs/     queues, schedulers, processors
+│  │     ├─ integrations/ razorpay, whatsapp, sms, email, push, storage
+│  │     ├─ server.ts (HTTP entry)
+│  │     └─ worker.ts (queue worker entry — same codebase, separate process)
+│  └─ web/            Next.js 15 App Router, Tailwind, shadcn/ui, TanStack Query
+│     └─ src/app/
+│        ├─ (auth)/   login, invite, reset
+│        ├─ (gym)/    owner + staff console
+│        ├─ (member)/ member PWA
+│        └─ (platform)/ super admin
+├─ packages/
+│  └─ shared/         Zod schemas, DTO types, permission matrix, date + money
+│                     helpers — the single source of truth for both apps
+├─ e2e/               Playwright
+├─ docker-compose.yml postgres:16, redis:7
+└─ docs/
+```
+
+*Why:* one deployable API plus one web app is what one team can operate. Module boundaries (service + repo per module, no cross-module DB access except through services) keep a later split possible. The API and the worker share code but run as separate processes, so a burst of reminders never slows the HTTP path.
+
+### ADR-02 Shared domain logic in `packages/shared`
+
+Date math, the money helpers, status derivation, permissions and Zod validation live in one package that both apps import. That way the frontend and backend show the same **daysLeft**, the same status and the same validation errors. This was an explicit requirement.
+
+### ADR-03 Multi-tenancy: shared schema, `tenantId` on every tenant-owned row
+
+- Every tenant-owned table has `tenantId` (FK, indexed, leading column of composite indexes).
+- The tenant is **derived only from the authenticated session**. A client-sent `tenantId` is never read.
+- Request context goes in `AsyncLocalStorage` as `{ userId, tenantId, role, branchIds }`.
+- Data access goes through a **tenant-scoped Prisma client extension**. It injects `where: { tenantId }` on reads, updates and deletes and sets `tenantId` on creates. Raw queries are allowed only in the `reports` repo, which must take `tenantId` as a parameter.
+- Branch scope: staff carry `branchIds`. Services filter by branch unless the role is `OWNER`.
+- Child rows also carry `tenantId`, with composite FKs where practical, e.g. `(tenantId, memberId) → Member(tenantId, id)`. A row then cannot point at another tenant's parent, even if the app has a bug.
+- **Defense in depth (Phase 8):** Postgres Row-Level Security with `SET LOCAL app.tenant_id`.
+- Cross-tenant tests are a required part of every module's test suite.
+
+### ADR-04 Authentication: server-side sessions in httpOnly cookies
+
+- Passwords are hashed with **argon2id**.
+- An opaque random session token goes in an `httpOnly; Secure; SameSite=Lax` cookie. Only its SHA-256 hash is stored in the `Session` table, which gives instant revocation, logout-everywhere and suspension of a whole tenant.
+- The browser reaches the API on the **same origin**: Next.js rewrites `/api/*` to the Express service. That avoids third-party-cookie and CORS problems when the web app is on Vercel and the API on Render. CORS stays an explicit allowlist anyway.
+- CSRF: `SameSite=Lax` plus a double-submit CSRF token on every state-changing request.
+- Login is rate-limited and locks out progressively. Password reset and invite tokens are single-use, hashed and expiring.
+- Member login: staff send an invite (email or WhatsApp link) and the member sets a password. Phone OTP comes later, once an SMS provider is configured (it needs DLT in India).
+
+### ADR-05 Authorization: code-defined permissions, role-mapped
+
+- Permissions are string constants in `shared`, e.g. `members.read`, `payments.record`, `payments.refund`, `finance.view`, `plans.manage`, `attendance.override`.
+- System roles: `SUPER_ADMIN` (platform), `OWNER`, `MANAGER`, `RECEPTIONIST`, `TRAINER`, `MEMBER`.
+- Each route declares its required permission with `requirePermission('payments.refund')`. Services check it again for sensitive operations.
+- Financial aggregates (`finance.view`) belong to OWNER and MANAGER only. A RECEPTIONIST sees only the day's collection they recorded.
+- Custom per-tenant roles are deferred to Phase 7. The schema leaves room: role is a string referencing a role table seeded with the system roles.
+
+### ADR-06 Calendar-date semantics (the core business rule)
+
+| Rule | Decision |
+|---|---|
+| Storage | `startDate` / `endDate` are Postgres `DATE` (no time, no timezone). Transported as `YYYY-MM-DD` strings. |
+| Gym timezone | IANA zone on `Tenant` (default `Asia/Kolkata`), overridable per `Branch`. |
+| "Today" | `todayIn(tz)` → `YYYY-MM-DD` of the current instant in the gym's zone. This is the only place the clock is read, and it is injectable for tests. |
+| Validity | **The end date is inclusive.** A membership is valid from 00:00 on `startDate` through 23:59:59 on `endDate`, gym local time. |
+| daysLeft | `daysLeft = diffCalendarDays(endDate, today)`. 0 = "Expires today", negative = expired N days ago. Pure integer date arithmetic, so DST and 24-hour drift cannot affect it. |
+| Duration | Plan has `durationValue` + `durationUnit` (`DAY` / `WEEK` / `MONTH` / `YEAR`). `endDate = anniversary(startDate, n) − 1 day`. When the anniversary day doesn't exist (e.g. 31 Jan + 1 month), it **rolls forward to the 1st of the next month**, so the member never loses days: 31 Jan → ends 28 Feb (29 Feb in a leap year), and the next period starts 1 Mar. Renewals chain with `next start = end + 1`, with no gaps and no overlaps. |
+| Leap years | Handled by calendar arithmetic. Unit tests cover Feb 29 starts, Dec→Jan rollover and 31st-of-month starts. |
+| Timestamps | Events (payments, check-ins, audit) are `timestamptz` (UTC) and rendered in the gym's zone. |
+
+Implementation: `packages/shared/src/date.ts`. It is dependency-free: calendar maths on UTC epoch-day numbers, and `Intl.DateTimeFormat` to find "today" in a zone. No other code calls `new Date()` for business dates.
+
+### ADR-07 Subscription model and status derivation
+
+- **Subscriptions are immutable periods.** A renewal creates a new row with `previousSubscriptionId` and never edits an older one.
+- The price is a snapshot: `planNameSnapshot`, `durationSnapshot`, `listPrice`, `registrationFee`, `discount`, `taxAmount`, `finalAmount` are copied at sale time. Later plan edits never change history.
+- A **stored lifecycle state** holds only events that people make happen: `SCHEDULED | ACTIVE | FROZEN | CANCELLED`.
+- **Derived display status** (computed in `shared`, never stored): `UPCOMING | ACTIVE | EXPIRING_SOON (≤7d) | EXPIRES_TODAY | EXPIRED | FROZEN | CANCELLED`, plus a payment flag `PAID | PARTIAL | UNPAID`.
+- Member status is derived from the member's current subscription plus the member-level flags `suspended` and `archived`. No cron job has to flip statuses for the UI to be correct.
+- **Renewal start date** = `max(today, currentEnd + 1)`. Renewing early stacks the new period; renewing late starts today. The user can override this, with the override audited.
+- **No overlapping periods per member:** a Postgres exclusion constraint (`btree_gist`) on `daterange(startDate, endDate, '[]')` for non-cancelled rows. This is enforced by the database.
+- **Duplicate-click protection:** every write endpoint that creates money or subscription records accepts an `Idempotency-Key` header, with a unique `(tenantId, key)` in an `IdempotencyKey` table.
+- A freeze is a `SubscriptionAdjustment` row (`FREEZE`, `EXTENSION`, `CANCELLATION`) with a reason, the actor and the date delta. `effectiveEndDate` = original end + the sum of the extensions, and it is the value used everywhere.
+
+### ADR-08 Money and the ledger
+
+- DB type `Decimal(12,2)`. In code, all arithmetic uses `Prisma.Decimal` (decimal.js). Amounts cross the API as **strings**. Never `number`, never floats.
+- Currency is per tenant (default `INR`).
+- **The ledger is the source of truth.** `LedgerEntry` rows are append-only (`CHARGE | PAYMENT | REFUND | REVERSAL | ADJUSTMENT`). No updates or deletes: the app enforces it, and a DB trigger is added in Phase 8.
+- A `Payment` is one receipt event (method, reference, receipt number, `recordedBy`) and produces a `PAYMENT` ledger entry tied to a subscription. A refund is a separate `Refund` record with its own entry. Payments are never edited; a correction is a `REVERSAL`.
+- `Subscription.amountPaid` / `amountDue` are **cached aggregates**, updated in the same DB transaction as the ledger write. A nightly reconciliation job checks cache = Σ ledger and alerts on drift.
+- Receipt numbers are a per-tenant gap-free sequence (`ReceiptCounter` row locked `FOR UPDATE`), e.g. `FM-2026-000123`.
+- Reports keep **cash collected** (Σ PAYMENT − REFUND by payment date), **recognized revenue** (subscription value spread across its days) and **receivables** (Σ outstanding) separate.
+
+### ADR-09 Online payments (Razorpay)
+
+- The server creates a Razorpay **Order**. The client checkout returns `payment_id`, `order_id` and `signature`, which the server verifies by HMAC. Even so, the payment is only marked **captured** when a **webhook** arrives.
+- Webhooks: the raw body is HMAC-SHA256-verified with `RAZORPAY_WEBHOOK_SECRET`, then stored in `WebhookEvent` with a unique `(provider, eventId)`. Duplicates are acknowledged and ignored. Processing goes through the queue.
+- A dev-only `SimulatedGateway` is enabled only when `NODE_ENV !== 'production'` and `PAYMENTS_SIMULATED=true`. It refuses to boot in production.
+
+### ADR-10 Reminder engine
+
+```
+[scheduler: repeatable job every 15 min]
+   → for tenants whose local time ≥ their send-hour and whose run for today is not done:
+       enqueue  plan-reminders(tenantId, localDate)
+[plan-reminders]
+   → evaluate enabled NotificationRules (offsets −7,−3,−1,0,+1,+3,+7, payment-due…)
+   → select matching subscriptions/members (respecting consent and opt-out)
+   → INSERT Notification rows with a UNIQUE dedupeKey
+       (tenantId, ruleId, subscriptionId, channel, targetDate)  ON CONFLICT DO NOTHING
+   → enqueue  deliver(notificationId) per inserted row
+[deliver]  (per-channel BullMQ queue with a rate limiter)
+   → render template → provider.send() → status QUEUED → SENT
+   → provider delivery webhooks → DELIVERED / READ / FAILED
+   → retries: exponential backoff, max 5, then FAILED (manual retry from the UI)
+```
+
+- Statuses: `PENDING | QUEUED | SENT | DELIVERED | READ | FAILED | SKIPPED | SIMULATED`. **`SIMULATED` is what dev providers return, so nothing claims a delivery that did not happen.**
+- Provider interface: `send(message) → { providerMessageId, acceptedAt }`. Channel adapters:
+  - Email: SMTP / Resend
+  - SMS: MSG91, which needs a **DLT-registered** template in India
+  - WhatsApp: Meta Cloud API, with Gupshup / Interakt as alternatives. Proactive messages must be **approved templates**; free-form text is allowed only inside the 24-hour service window.
+  - Push: Web Push with VAPID
+  - In-app: a DB row
+- Consent: `Member.communicationPrefs` (per channel opt-in, plus a `STOP` opt-out timestamp). Transactional receipts and marketing/retention are separate categories.
+
+### ADR-11 Attendance
+
+- `CheckIn(tenantId, branchId, memberId, checkInAt, checkOutAt?, method, recordedBy, overrideReason?)`.
+- **One open check-in per member:** a partial unique index on `(memberId) WHERE checkOutAt IS NULL`.
+- Eligibility is checked server-side: the member's effective subscription covers today, it isn't frozen or cancelled, the member isn't suspended, and the plan allows the branch. An override needs `attendance.override` and writes an audit log entry.
+- QR: the member card holds a **signed, rotating token** (HMAC of memberId + time window), not the raw member ID. The staff scanner or kiosk posts it to the server.
+- Open check-ins are auto-closed after N hours (tenant setting) by a job.
+
+### ADR-12 Files and images
+
+Uploads go to S3-compatible storage (Cloudinary or R2) through **presigned uploads**. The server validates MIME type and size, strips EXIF, and serves through the CDN. Images are never stored in Postgres. In development, storage is a local folder behind the same interface.
+
+### ADR-13 Observability and operations
+
+- Structured JSON logs (pino) with request ID and tenant ID. Passwords, tokens, card data and full phone numbers are redacted.
+- Error tracking: Sentry, enabled when `SENTRY_DSN` is set. Health endpoints: `/health/live`, `/health/ready` (checks the DB and Redis).
+- `AuditLog(tenantId, actorId, action, entity, entityId, before, after, ip, at)` for every sensitive change: payments, refunds, subscription changes, overrides, role changes, deletes.
+- Backups: managed Postgres point-in-time recovery, plus a nightly `pg_dump` to object storage. The restore drill is documented in Phase 8.
+
+### ADR-14 Testing stack
+
+| Layer | Tool |
+|---|---|
+| Unit (shared date/money/status/permissions, services) | Vitest |
+| API integration (real Postgres + Redis) | Vitest + Supertest against Docker Compose services; isolated DB per test run, migrations applied |
+| Security (cross-tenant, privilege escalation, webhook forgery/replay) | Same integration harness, dedicated suites |
+| E2E | Playwright against seeded data |
+| Static | `tsc --noEmit` strict, ESLint, Prettier; CI runs all of the above |
+
+---
+
+## 3. Core data model (Phase 1–2 scope)
+
+All primary keys are UUID v7 (time-ordered, index-friendly). Every table has `createdAt` and `updatedAt`. Tenant tables have `tenantId`. Soft delete (`deletedAt`) is used only where history must survive (Member, Plan, Trainer, User).
+
+| Entity | Key fields | Key constraints |
+|---|---|---|
+| **Tenant** | name, slug, status (`PENDING/ACTIVE/SUSPENDED/DEACTIVATED`), timezone, currency, platformPlanId, limits | unique slug |
+| **Branch** | tenantId, name, address, phone, timezone? | unique (tenantId, name) |
+| **User** | email, phone, passwordHash, name, status, platformRole? | unique email (citext) |
+| **TenantMembership** | userId, tenantId, role, branchIds[] | unique (userId, tenantId) |
+| **Session** | userId, tenantId?, tokenHash, expiresAt, ip, userAgent, revokedAt | unique tokenHash |
+| **Member** | tenantId, memberCode (`GYM-000123`), fullName, phone, email, dob, gender, address, emergencyContact, photoUrl, homeBranchId, trainerId, userId?, notes, suspendedAt, archivedAt, communicationPrefs | unique (tenantId, memberCode); unique (tenantId, phone) among non-archived rows; trigram index on name for search |
+| **MembershipPlan** | tenantId, name, description, durationValue, durationUnit, price, registrationFee, taxRate, taxInclusive, discountable, freezePolicy (maxDays, maxTimes), branchIds[], accessRules, isActive | unique (tenantId, name) among active plans |
+| **Subscription** | tenantId, memberId, planId, branchId, previousSubscriptionId, startDate, endDate, effectiveEndDate, state, the snapshot fields, finalAmount, amountPaid, amountDue, soldBy | exclusion constraint against overlaps per member; index (tenantId, effectiveEndDate) |
+| **SubscriptionAdjustment** | subscriptionId, type, days, fromDate, toDate, reason, actorId | — |
+| **Payment** | tenantId, memberId, subscriptionId, amount, method, reference, receiptNo, paidAt, recordedBy, gatewayOrderId?, status | unique (tenantId, receiptNo); unique (gateway, gatewayPaymentId) |
+| **Refund** | paymentId, amount, reason, method, actorId | — |
+| **LedgerEntry** | tenantId, memberId, subscriptionId, type, amount (signed), paymentId?, refundId?, at | append-only |
+| **IdempotencyKey** | tenantId, key, requestHash, responseSnapshot, expiresAt | unique (tenantId, key) |
+| **WebhookEvent** | provider, eventId, payload, signatureValid, processedAt | unique (provider, eventId) |
+| **CheckIn** | see ADR-11 | partial unique open check-in |
+| **Trainer** | tenantId, userId?, name, phone, specializations[], compensation model | — |
+| **Expense** | tenantId, branchId, category, amount, date, vendor, note, attachmentUrl, recordedBy | index (tenantId, date) |
+| **NotificationTemplate / NotificationRule / Notification** | see ADR-10 | unique dedupeKey |
+| **AuditLog** | see ADR-13 | index (tenantId, at) |
+| **PlatformPlan / TenantUsage** | Phase 7 | — |
+
+---
+
+## 4. Cross-functional review: risks and mitigations
+
+| Discipline | Risk | Mitigation |
+|---|---|---|
+| Product | The scope (8 phases) is very large, and partially built modules erode trust | Strict Definition of Done per module; ship a usable vertical slice (Phase 2) before going wide |
+| Architecture | Logic duplicated between web and API diverges, e.g. a different daysLeft | `packages/shared` is the only implementation (ADR-02) |
+| Database | Overlapping or duplicate subscriptions and check-ins caused by races | DB-level exclusion and partial unique constraints, not only app checks |
+| SaaS / Security | Cross-tenant leakage through a forgotten `where` | Scoped Prisma extension, composite FKs, mandatory isolation tests, RLS in Phase 8 |
+| Payments | Marking payments paid from client callbacks; double webhook processing | Webhook-only capture, signature check, unique event IDs (ADR-09) |
+| Notifications | Indian SMS needs DLT; WhatsApp needs Meta-approved templates and a business verification that takes days | Adapter interface + `SIMULATED` status; real sending is flagged as credential-dependent; the owner starts DLT/WABA registration early |
+| Notifications | Duplicate reminders after worker retries or restarts | Unique `dedupeKey` on insert + BullMQ jobId = notificationId |
+| Date handling | Off-by-one at expiry, timezone drift | Calendar `DATE` + inclusive end + single `todayIn(tz)` (ADR-06); exhaustive unit tests |
+| Finance | Mixing up cash, revenue and receivables in reports | Three distinct metrics, labeled in the UI (ADR-08) |
+| Privacy | Phone numbers and DOB exposed to trainers or members | Field-level response shaping per role; PII redacted in logs |
+| Performance | Dashboard aggregates slow down past 10k members | Composite indexes on (tenantId, date); a materialized daily stats table later if measurements show the need |
+| Accessibility | Dashboards that rely on color only | Status badges carry text and icons; WCAG 2.2 AA contrast; keyboard-navigable tables and dialogs |
+| DevOps | No running DB locally right now | Docker Compose (needs Docker Desktop started) or hosted Postgres/Redis URLs in `.env` |
+| QA | "Test files that test nothing" | Coverage gates on `shared` and the services; integration tests hit a real DB, not mocks |
+
+---
+
+## 5. Credential-dependent integrations
+
+| Integration | Env vars | Dev/test behavior |
+|---|---|---|
+| Razorpay | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | `SimulatedGateway` (non-prod only) |
+| WhatsApp (Meta Cloud API) | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` | Console provider → `SIMULATED` |
+| SMS (MSG91) | `MSG91_AUTH_KEY`, `MSG91_SENDER_ID`, DLT template IDs | Console provider → `SIMULATED` |
+| Email | `SMTP_URL` or `RESEND_API_KEY`, `EMAIL_FROM` | Mailpit container (real SMTP capture) |
+| Web Push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Generated dev keys |
+| Storage | `STORAGE_*` / `CLOUDINARY_URL` | Local disk adapter |
+| Monitoring | `SENTRY_DSN` | Disabled |
+
+None of these values are committed. `.env.example` documents them, and the config loader validates them with Zod at boot.

@@ -1,0 +1,209 @@
+// FitManager database schema. See docs/ARCHITECTURE.md (ADR-03, §3).
+//
+// Conventions
+// - UUID v7 primary keys (time-ordered).
+// - Every tenant-owned table has `tenantId`. Child tables reference parents with composite
+//   (tenantId, id) foreign keys, so the database itself rejects cross-tenant links.
+// - Timestamps are timestamptz (UTC). Business calendar dates use @db.Date.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum TenantStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum PlatformRole {
+  SUPER_ADMIN
+}
+
+enum TenantRole {
+  OWNER
+  MANAGER
+  RECEPTIONIST
+  TRAINER
+  MEMBER
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+enum AuthTokenType {
+  INVITE
+  PASSWORD_RESET
+}
+
+model Tenant {
+  id               String       @id @default(uuid(7)) @db.Uuid
+  name             String
+  slug             String       @unique
+  status           TenantStatus @default(ACTIVE)
+  timezone         String       @default("Asia/Kolkata")
+  currency         String       @default("INR") @db.Char(3)
+  contactPhone     String?
+  contactEmail     String?
+  expiringSoonDays Int          @default(7)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+
+  branches    Branch[]
+  memberships TenantMembership[]
+  auditLogs   AuditLog[]
+  sessions    Session[]
+}
+
+model Branch {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @db.Uuid
+  name      String
+  code      String
+  address   String   @default("")
+  phone     String?
+  /// Overrides the tenant timezone when set.
+  timezone  String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  membershipBranches MembershipBranch[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, name])
+}
+
+model User {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  /// Stored lower-cased.
+  email             String        @unique
+  name              String
+  phone             String?
+  /// Null until the user accepts an invite and sets a password.
+  passwordHash      String?
+  status            UserStatus    @default(ACTIVE)
+  platformRole      PlatformRole?
+  failedLoginCount  Int           @default(0)
+  lockedUntil       DateTime?     @db.Timestamptz(3)
+  lastLoginAt       DateTime?     @db.Timestamptz(3)
+  passwordChangedAt DateTime?     @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
+
+  memberships TenantMembership[]
+  sessions    Session[]
+  authTokens  AuthToken[]
+  auditLogs   AuditLog[]
+}
+
+/// A user's access to one gym (tenant), with a role and branch scope.
+model TenantMembership {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  tenantId    String           @db.Uuid
+  userId      String           @db.Uuid
+  role        TenantRole
+  status      MembershipStatus @default(INVITED)
+  invitedById String?          @db.Uuid
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user     User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  branches MembershipBranch[]
+  sessions Session[]
+
+  @@unique([tenantId, id])
+  @@unique([userId, tenantId])
+  @@index([tenantId, role])
+}
+
+model MembershipBranch {
+  tenantId     String @db.Uuid
+  membershipId String @db.Uuid
+  branchId     String @db.Uuid
+
+  membership TenantMembership @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Cascade)
+  branch     Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([membershipId, branchId])
+  @@index([tenantId, branchId])
+}
+
+model Session {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  /// SHA-256 of the cookie token; the raw token is never stored.
+  tokenHash         String    @unique
+  userId            String    @db.Uuid
+  tenantId          String?   @db.Uuid
+  membershipId      String?   @db.Uuid
+  ip                String?
+  userAgent         String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  lastSeenAt        DateTime  @default(now()) @db.Timestamptz(3)
+  /// Sliding idle expiry.
+  expiresAt         DateTime  @db.Timestamptz(3)
+  /// Hard limit regardless of activity.
+  absoluteExpiresAt DateTime  @db.Timestamptz(3)
+  revokedAt         DateTime? @db.Timestamptz(3)
+
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant     Tenant?           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  membership TenantMembership? @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([membershipId])
+}
+
+/// Single-use invite and password-reset tokens (hashed).
+model AuthToken {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  type         AuthTokenType
+  tokenHash    String        @unique
+  userId       String        @db.Uuid
+  membershipId String?       @db.Uuid
+  expiresAt    DateTime      @db.Timestamptz(3)
+  usedAt       DateTime?     @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// Null for platform-level events.
+  tenantId    String?  @db.Uuid
+  actorUserId String?  @db.Uuid
+  action      String
+  entityType  String
+  entityId    String?
+  metadata    Json?
+  ip          String?
+  requestId   String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  actor  User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+}

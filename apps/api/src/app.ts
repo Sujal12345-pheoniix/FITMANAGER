@@ -1,0 +1,73 @@
+import { randomUUID } from 'node:crypto';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import { rateLimit } from 'express-rate-limit';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import { csrfProtection, loadSession } from './core/auth';
+import { config, isTest } from './core/config';
+import { AppError, errorHandler, notFoundHandler } from './core/errors';
+import { logger } from './core/logger';
+import { auditRouter } from './modules/audit/audit.routes';
+import { authRouter } from './modules/auth/auth.routes';
+import { branchesRouter } from './modules/branches/branches.routes';
+import { healthRouter } from './modules/health/health.routes';
+import { staffRouter } from './modules/staff/staff.routes';
+import { tenantRouter } from './modules/tenant/tenant.routes';
+
+const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+
+export function createApp() {
+  const app = express();
+  app.set('trust proxy', config.TRUST_PROXY);
+  app.disable('x-powered-by');
+
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (req, res) => {
+        const incoming = req.headers['x-request-id'];
+        const id =
+          typeof incoming === 'string' && REQUEST_ID_RE.test(incoming) ? incoming : randomUUID();
+        res.setHeader('X-Request-Id', id);
+        return id;
+      },
+      autoLogging: { ignore: (req) => req.url?.startsWith('/health') ?? false },
+    }),
+  );
+  app.use(helmet());
+  app.use(cors({ origin: config.WEB_ORIGIN, credentials: true }));
+  app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
+
+  app.use('/health', healthRouter);
+
+  const api = express.Router();
+  api.use(
+    rateLimit({
+      windowMs: 60_000,
+      limit: 300,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      skip: () => isTest,
+      handler: (_req, _res, next) => next(new AppError(429, 'RATE_LIMITED', 'Too many requests')),
+    }),
+  );
+  api.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  api.use(loadSession);
+  api.use(csrfProtection);
+  api.use('/auth', authRouter);
+  api.use('/tenant', tenantRouter);
+  api.use('/branches', branchesRouter);
+  api.use('/staff', staffRouter);
+  api.use('/audit-logs', auditRouter);
+
+  app.use('/api/v1', api);
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}
