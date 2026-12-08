@@ -34,6 +34,7 @@ export interface MsgContext {
 
 export const messageMemberSelect = {
   id: true,
+  tenantId: true,
   fullName: true,
   memberCode: true,
   phone: true,
@@ -44,6 +45,8 @@ export const messageMemberSelect = {
   whatsappOptOutAt: true,
   marketingOptIn: true,
   homeBranch: { select: { name: true, phone: true } },
+  /** The member app login, for APP messages. */
+  appUser: { select: { id: true, status: true, memberships: { where: { role: 'MEMBER' }, select: { tenantId: true, status: true } } } },
 } satisfies Prisma.MemberSelect;
 export type MessageMember = Prisma.MemberGetPayload<{ select: typeof messageMemberSelect }>;
 
@@ -114,24 +117,41 @@ export function buildValues(
   return values;
 }
 
-const OPT_OUT_FIELD = {
+/** APP has no opt-out here: members silence pushes on their device, and the inbox is theirs to read. */
+const OPT_OUT_FIELD: Partial<Record<NotificationChannel, 'emailOptOutAt' | 'smsOptOutAt' | 'whatsappOptOutAt'>> = {
   EMAIL: 'emailOptOutAt',
   SMS: 'smsOptOutAt',
   WHATSAPP: 'whatsappOptOutAt',
-} as const satisfies Record<NotificationChannel, keyof MessageMember>;
+};
 
-const CHANNEL_NAME: Record<NotificationChannel, string> = { EMAIL: 'email', SMS: 'SMS', WHATSAPP: 'WhatsApp' };
+const CHANNEL_NAME: Record<NotificationChannel, string> = { EMAIL: 'email', SMS: 'SMS', WHATSAPP: 'WhatsApp', APP: 'the app' };
+
+const NO_RECIPIENT: Record<NotificationChannel, string> = {
+  EMAIL: 'Member has no email address',
+  SMS: 'Member’s phone number is not a valid mobile number',
+  WHATSAPP: 'Member’s phone number is not a valid mobile number',
+  APP: 'Member has not set up the member app',
+};
+
+/** The member's app login when it is set up and switched on, else null. */
+export function appUserId(member: Pick<MessageMember, 'tenantId' | 'appUser'>): string | null {
+  const u = member.appUser;
+  if (!u || u.status !== 'ACTIVE') return null;
+  return u.memberships.some((m) => m.tenantId === member.tenantId && m.status === 'ACTIVE') ? u.id : null;
+}
 
 /** Why this member cannot get this message, or null if they can. Checked again just before sending. */
 export function consentProblem(member: MessageMember, channel: NotificationChannel, category: NotificationCategory): string | null {
   if (member.archivedAt) return 'Member is archived';
-  if (member[OPT_OUT_FIELD[channel]]) return `Member opted out of ${CHANNEL_NAME[channel]}`;
+  const optOut = OPT_OUT_FIELD[channel];
+  if (optOut && member[optOut]) return `Member opted out of ${CHANNEL_NAME[channel]}`;
   if (category === 'MARKETING' && !member.marketingOptIn) return 'Member has not agreed to promotions';
   return null;
 }
 
 export function recipientFor(member: MessageMember, channel: NotificationChannel, countryCode: string): string | null {
   if (channel === 'EMAIL') return member.email || null;
+  if (channel === 'APP') return appUserId(member);
   return toInternationalPhone(member.phone, countryCode);
 }
 
@@ -164,11 +184,7 @@ export function prepareNotification(
   const missing = missingValues(`${content.subject}\n${content.body}`, values);
   const skipReason =
     consentProblem(member, content.channel, content.category) ??
-    (recipient
-      ? null
-      : content.channel === 'EMAIL'
-        ? 'Member has no email address'
-        : 'Member’s phone number is not a valid mobile number') ??
+    (recipient ? null : NO_RECIPIENT[content.channel]) ??
     (missing.length ? `No value for ${missing.map((m) => `{{${m}}}`).join(', ')}` : null);
 
   return {
@@ -177,7 +193,7 @@ export function prepareNotification(
     category: content.category,
     templateId: content.templateId,
     ruleId: meta.ruleId ?? null,
-    recipient: recipient ?? (content.channel === 'EMAIL' ? '' : member.phone),
+    recipient: recipient ?? (content.channel === 'SMS' || content.channel === 'WHATSAPP' ? member.phone : ''),
     subject: renderTemplate(content.subject, values),
     body: renderTemplate(content.body, values),
     params: extractVariables(content.body).map((name) => ({ name, value: values[name as keyof TemplateValues] ?? '' })),
@@ -296,6 +312,37 @@ export async function emitPaymentReceived(db: Db, ctx: MsgContext, paymentId: st
       }),
     );
     const created = await insertNotifications(db, ctx.tenantId, rows);
+    return created.filter((n) => n.status === 'PENDING').map((n) => n.id);
+  });
+}
+
+/**
+ * A built-in message to the member app (a request answered, a support reply). Members without
+ * the app get nothing: they see the outcome at the desk. Never undoes the caller's change.
+ */
+export async function emitAppMessage(
+  db: Db,
+  ctx: MsgContext,
+  memberId: string,
+  msg: { title: string; body: string; dedupeKey: string; triggeredById?: string | null },
+) {
+  await emit(ctx, 'app', async () => {
+    const { tenant, ...member } = await db.member.findUniqueOrThrow({ where: { id: memberId }, select: memberWithTenant });
+    if (!appUserId(member)) return [];
+    const content: MessageContent = {
+      channel: 'APP',
+      category: 'TRANSACTIONAL',
+      templateId: null,
+      subject: msg.title,
+      body: msg.body,
+      providerTemplate: '',
+      language: 'en',
+    };
+    const row = prepareNotification(tenant, member, content, buildValues(tenant, member, ctx.today), {
+      dedupeKey: msg.dedupeKey,
+      triggeredById: msg.triggeredById ?? null,
+    });
+    const created = await insertNotifications(db, ctx.tenantId, [row]);
     return created.filter((n) => n.status === 'PENDING').map((n) => n.id);
   });
 }

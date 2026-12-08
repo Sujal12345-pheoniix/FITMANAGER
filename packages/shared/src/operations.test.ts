@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CalendarDate } from './date';
 import {
+  appCodeWindow,
   checkEligibility,
   computePayout,
   type EligibilitySubscription,
@@ -101,13 +102,46 @@ describe('checkEligibility', () => {
 describe('parseCardToken', () => {
   const id = '01a250a1-3bfc-7122-af27-4a3cd8747d77';
   it('reads a well-formed token', () => {
-    expect(parseCardToken(`FMC1.${id}.3.abcdefghijklmnop_-12`)).toEqual({ memberId: id, version: 3, signature: 'abcdefghijklmnop_-12' });
+    expect(parseCardToken(`FMC1.${id}.3.abcdefghijklmnop_-12`)).toEqual({
+      kind: 'card',
+      memberId: id,
+      version: 3,
+      window: null,
+      signature: 'abcdefghijklmnop_-12',
+    });
     expect(parseCardToken(`  FMC1.${id}.1.abcdefghijklmnopqrstuv \n`)?.version).toBe(1);
   });
+  it('reads a member app code with its time window', () => {
+    expect(parseCardToken(`FMA1.${id}.2.59876543.abcdefghijklmnop_-12`)).toEqual({
+      kind: 'app',
+      memberId: id,
+      version: 2,
+      window: 59876543,
+      signature: 'abcdefghijklmnop_-12',
+    });
+  });
   it('rejects anything else', () => {
-    for (const t of ['', id, `FMC2.${id}.1.abcdefghijklmnop`, `FMC1.${id}.x.abcdefghijklmnop`, `FMC1.${id}.1.short`, `FMC1.${id.toUpperCase()}.1.abcdefghijklmnop`]) {
+    for (const t of [
+      '',
+      id,
+      `FMC2.${id}.1.abcdefghijklmnop`,
+      `FMC1.${id}.x.abcdefghijklmnop`,
+      `FMC1.${id}.1.short`,
+      `FMC1.${id.toUpperCase()}.1.abcdefghijklmnop`,
+      `FMA1.${id}.1.abcdefghijklmnop`, // app code without a window
+      `FMC1.${id}.1.123.abcdefghijklmnop`, // card with a window
+    ]) {
       expect(parseCardToken(t)).toBeNull();
     }
+  });
+});
+
+describe('appCodeWindow', () => {
+  it('changes every 30 seconds', () => {
+    const t0 = Date.UTC(2026, 11, 8, 10, 0, 0);
+    expect(appCodeWindow(t0 + 29_999)).toBe(appCodeWindow(t0));
+    expect(appCodeWindow(t0 + 30_000)).toBe(appCodeWindow(t0) + 1);
+    expect(appCodeWindow(new Date(t0))).toBe(appCodeWindow(t0));
   });
 });
 

@@ -21,6 +21,7 @@ import type { TenantTx } from '../../core/idempotency';
 import { fromDbDate, fromDbDateOrNull, likeEscape, moneyOut } from '../../lib/db-values';
 import { subscriptionInclude, toSubscriptionDto } from '../billing/billing.dto';
 import { assertMemberVisible, type OpContext, visibleBranchIds } from '../billing/billing.service';
+import { appAccessFor } from '../portal/app-access';
 
 interface MemberRow {
   id: string;
@@ -260,5 +261,6 @@ export async function getMemberDetail(tx: TenantTx, ctx: OpContext, id: string):
       whatsapp: member.whatsappOptOutAt === null,
       marketing: member.marketingOptIn,
     },
+    appAccess: ctx.auth.permissions.has('members.write') ? await appAccessFor(tx, member) : null,
   };
 }

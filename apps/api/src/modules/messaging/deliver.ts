@@ -78,11 +78,13 @@ export async function deliverNotification(notificationId: string, opts: { finalA
       language: n.language,
       senderName: gym?.name,
       replyTo: gym?.contactEmail,
+      tenantId: n.tenantId,
+      notificationId: n.id,
     });
     const status = result.simulated ? 'SIMULATED' : 'SENT';
     await finish(
       status,
-      result.simulated ? 'Development simulator: nothing was delivered' : `Accepted by ${result.provider}`,
+      result.simulated ? 'Development simulator: nothing was delivered' : (result.detail ?? `Accepted by ${result.provider}`),
       { provider: result.provider, providerMessageId: result.providerMessageId, sentAt: new Date(), lastError: null },
     );
     return { outcome: 'sent', status };

@@ -6,8 +6,24 @@
  * SMS/DLT) take their values positionally, in the order the placeholders appear in the body.
  */
 
-export const NOTIFICATION_CHANNELS = ['EMAIL', 'SMS', 'WHATSAPP'] as const;
+/**
+ * APP: the member app's inbox (Phase 5), also pushed to the member's devices when they allowed
+ * notifications. It reaches only members who have set up the app.
+ */
+export const NOTIFICATION_CHANNELS = ['EMAIL', 'SMS', 'WHATSAPP', 'APP'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
+
+export const CHANNEL_LABELS: Record<NotificationChannel, string> = {
+  EMAIL: 'Email',
+  SMS: 'SMS',
+  WHATSAPP: 'WhatsApp',
+  APP: 'Member app',
+};
+
+/** Channels whose messages need a provider-approved template (WhatsApp name, DLT ID). */
+export const PROVIDER_TEMPLATE_CHANNELS: readonly NotificationChannel[] = ['SMS', 'WHATSAPP'];
+/** Channels with a subject line (an email subject, an app notification title). */
+export const SUBJECT_CHANNELS: readonly NotificationChannel[] = ['EMAIL', 'APP'];
 
 /**
  * TRANSACTIONAL: receipts and welcome messages. REMINDER: renewals, dues, birthdays.

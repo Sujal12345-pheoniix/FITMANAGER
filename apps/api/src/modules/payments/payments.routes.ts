@@ -15,6 +15,7 @@ import { Router } from 'express';
 import { requirePermission, tenantContext } from '../../core/auth';
 import { badRequest, notFound } from '../../core/errors';
 import { idempotentWrite } from '../../core/idempotency';
+import type { TenantDb } from '../../core/tenant-db';
 import { fromDbDate, moneyOut } from '../../lib/db-values';
 import { paymentInclude, toPaymentDto } from '../billing/billing.dto';
 import {
@@ -101,11 +102,13 @@ paymentsRouter.get('/:id', requirePermission('payments.read'), async (req, res) 
   res.json(toPaymentDto(p));
 });
 
-paymentsRouter.get('/:id/receipt', requirePermission('payments.read'), async (req, res) => {
-  const ctx = opContext(req);
-  const { db } = tenantContext(req);
+/**
+ * A printable receipt. With `forMemberId` (the member app) the payment must be that member's, and
+ * staff-only details are left out: internal notes and who recorded it.
+ */
+export async function loadReceipt(db: TenantDb, ctx: OpContext, id: string, forMemberId?: string): Promise<ReceiptDto> {
   const p = await db.payment.findUnique({
-    where: { id: uuidSchema.parse(req.params.id) },
+    where: { id },
     include: {
       ...paymentInclude,
       member: { select: { fullName: true, memberCode: true, phone: true, homeBranchId: true } },
@@ -116,10 +119,17 @@ paymentsRouter.get('/:id/receipt', requirePermission('payments.read'), async (re
     },
   });
   if (!p) throw notFound('Payment');
-  assertMemberVisible(ctx, p.member);
+  if (forMemberId) {
+    if (p.memberId !== forMemberId) throw notFound('Payment');
+  } else {
+    assertMemberVisible(ctx, p.member);
+  }
   const t = ctx.auth.tenant;
-  const receipt: ReceiptDto = {
-    payment: toPaymentDto(p),
+  const payment = toPaymentDto(p);
+  return {
+    payment: forMemberId
+      ? { ...payment, notes: '', recordedByName: null, refunds: payment.refunds.map((r) => ({ ...r, recordedByName: null })) }
+      : payment,
     gym: { name: t.name, phone: t.contactPhone, email: t.contactEmail, currency: t.currency, timezone: t.timezone },
     branch: p.branch,
     member: { fullName: p.member.fullName, memberCode: p.member.memberCode, phone: p.member.phone },
@@ -132,7 +142,11 @@ paymentsRouter.get('/:id/receipt', requirePermission('payments.read'), async (re
       amountDue: moneyOut(p.subscription.amountDue),
     },
   };
-  res.json(receipt);
+}
+
+paymentsRouter.get('/:id/receipt', requirePermission('payments.read'), async (req, res) => {
+  const { db } = tenantContext(req);
+  res.json(await loadReceipt(db, opContext(req), uuidSchema.parse(req.params.id)));
 });
 
 /** Records a manual payment (cash, UPI, …) against a membership. */

@@ -10,9 +10,23 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { api, errorMessage } from '@/lib/api';
 import { NAV } from '@/lib/nav';
+import { useRequestsSummary } from '@/lib/portal-queries';
 import { useApp } from '@/lib/session';
 import { cn, initials, titleCase } from '@/lib/utils';
 import { Logo } from './logo';
+
+/** Open renewal requests plus support requests waiting for a reply. */
+function RequestsBadge() {
+  const { can } = useApp();
+  const summary = useRequestsSummary(can('subscriptions.read') || can('support.manage'));
+  const n = (summary.data?.openRenewals ?? 0) + (summary.data?.awaitingSupport ?? 0);
+  if (!n) return null;
+  return (
+    <span className="rounded-full bg-brand-600 px-1.5 text-[11px] leading-[18px] font-semibold text-white" aria-label={`${n} waiting`}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -28,7 +42,9 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-2" aria-label="Main">
         {NAV.map((group) => {
-          const items = group.items.filter((i) => !i.permission || can(i.permission));
+          const items = group.items.filter(
+            (i) => (!i.permission || can(i.permission)) && (!i.anyPermission || i.anyPermission.some((p) => can(p))),
+          );
           if (!items.length) return null;
           return (
             <div key={group.section}>
@@ -52,7 +68,8 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                         )}
                       >
                         <item.icon className={cn('size-[18px]', active ? 'text-brand-500' : 'text-graphite-400')} aria-hidden />
-                        {item.label}
+                        <span className="flex-1">{item.label}</span>
+                        {item.badge === 'requests' && <RequestsBadge />}
                       </Link>
                     </li>
                   );

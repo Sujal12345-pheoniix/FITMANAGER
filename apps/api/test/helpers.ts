@@ -13,7 +13,7 @@ let passwordHash: string | undefined;
 
 export async function resetDb() {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE "CheckIn","TrainingSession","TrainerPayout","ExpenseAttachment","Expense","ExpenseCategory","TrainerAssignment","TrainerShift","Trainer","WebhookEvent","NotificationEvent","Notification","NotificationRule","NotificationTemplate","ReminderRun","ImportJob","IdempotencyKey","LedgerEntry","Refund","Payment","SubscriptionAdjustment","Subscription","Member","PlanBranch","MembershipPlan","AuditLog","AuthToken","Session","MembershipBranch","TenantMembership","Branch","User","Tenant" CASCADE',
+    'TRUNCATE "PushSubscription","SupportMessage","SupportTicket","RenewalRequest","CheckIn","TrainingSession","TrainerPayout","ExpenseAttachment","Expense","ExpenseCategory","TrainerAssignment","TrainerShift","Trainer","WebhookEvent","NotificationEvent","Notification","NotificationRule","NotificationTemplate","ReminderRun","ImportJob","IdempotencyKey","LedgerEntry","Refund","Payment","SubscriptionAdjustment","Subscription","Member","PlanBranch","MembershipPlan","AuditLog","AuthToken","Session","MembershipBranch","TenantMembership","Branch","User","Tenant" CASCADE',
   );
 }
 

@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Field, FormError, Input } from '@/components/ui/form';
 import { api } from '@/lib/api';
 import { applyApiError } from '@/lib/forms';
-import { useSessionQuery, useSetSession } from '@/lib/session';
+import { homePath, useSessionQuery, useSetSession } from '@/lib/session';
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirect). */
 function safeNext(next: string | null): string | null {
@@ -18,8 +18,12 @@ function safeNext(next: string | null): string | null {
 }
 
 function destination(s: SessionDto, next: string | null) {
-  if (!s.tenant) return '/platform';
-  return safeNext(next) ?? '/dashboard';
+  const home = homePath(s);
+  const wanted = safeNext(next);
+  if (!wanted || home === '/platform') return home;
+  // Members only use the member app; staff never land in it.
+  const isMemberPath = wanted === '/me' || wanted.startsWith('/me/');
+  return isMemberPath === (s.role === 'MEMBER') ? wanted : home;
 }
 
 function LoginForm() {

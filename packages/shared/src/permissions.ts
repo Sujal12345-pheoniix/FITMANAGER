@@ -50,6 +50,8 @@ export const PERMISSIONS = [
   'branches.manage',
   'settings.manage',
   'audit.read',
+  /** Answer members' support requests from the member app. */
+  'support.manage',
   'portal.self',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -87,6 +89,7 @@ export const ROLE_PERMISSIONS: Record<TenantRole, ReadonlySet<Permission>> = {
     'notifications.read',
     'notifications.send',
     'branches.read',
+    'support.manage',
   ]),
   TRAINER: new Set<Permission>([
     'members.read',

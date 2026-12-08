@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Field, FormError, Input } from '@/components/ui/form';
 import { api } from '@/lib/api';
 import { applyApiError } from '@/lib/forms';
+import { useSessionQuery } from '@/lib/session';
 
 const schema = z
   .object({ password: passwordSchema, confirm: z.string() })
@@ -21,6 +22,8 @@ type Values = z.infer<typeof schema>;
 export default function ResetPasswordPage() {
   const { token } = useParams<{ token: string }>();
   const router = useRouter();
+  // If someone is already signed in on this browser, writes must carry their CSRF token.
+  useSessionQuery();
   const [formError, setFormError] = useState<string | null>(null);
   const {
     register,

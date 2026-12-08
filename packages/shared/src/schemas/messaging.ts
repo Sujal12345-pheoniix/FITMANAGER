@@ -5,6 +5,8 @@ import {
   NOTIFICATION_STATUSES,
   NOTIFICATION_TRIGGERS,
   OFFSET_LIMITS,
+  PROVIDER_TEMPLATE_CHANNELS,
+  SUBJECT_CHANNELS,
   templateProblems,
   TRIGGER_INFO,
 } from '../messaging';
@@ -25,10 +27,10 @@ export const templateInputSchema = z
     isActive: z.boolean().optional().default(true),
   })
   .superRefine((t, ctx) => {
-    if (t.channel === 'EMAIL' && !t.subject) {
-      ctx.addIssue({ code: 'custom', path: ['subject'], message: 'Email needs a subject' });
+    if (SUBJECT_CHANNELS.includes(t.channel) && !t.subject) {
+      ctx.addIssue({ code: 'custom', path: ['subject'], message: t.channel === 'APP' ? 'App notifications need a title' : 'Email needs a subject' });
     }
-    if (t.channel !== 'EMAIL' && !t.providerTemplateId) {
+    if (PROVIDER_TEMPLATE_CHANNELS.includes(t.channel) && !t.providerTemplateId) {
       ctx.addIssue({
         code: 'custom',
         path: ['providerTemplateId'],

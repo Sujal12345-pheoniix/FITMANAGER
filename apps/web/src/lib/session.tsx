@@ -41,6 +41,12 @@ export function useSetSession() {
   );
 }
 
+/** Where a signed-in user starts: members in the member app, staff in the dashboard. */
+export function homePath(s: SessionDto): string {
+  if (!s.tenant) return '/platform';
+  return s.role === 'MEMBER' ? '/me' : '/dashboard';
+}
+
 export function can(session: SessionDto | null | undefined, permission: Permission): boolean {
   return !!session?.permissions.includes(permission);
 }

@@ -29,6 +29,9 @@ import {
   type OpContext,
 } from '../billing/billing.service';
 import { emitMemberWelcome } from '../messaging/outbox';
+import { inviteMemberToApp, setAppAccess } from '../portal/app-access';
+import { completeRenewalRequest } from '../portal/requests.service';
+import { z } from 'zod';
 import { getMemberDetail, listMembers } from './members.service';
 
 export const membersRouter = Router();
@@ -319,6 +322,8 @@ membersRouter.post('/:id/subscriptions', requirePermission('subscriptions.sell')
   const ctx = opContext(req);
   const id = uuidSchema.parse(req.params.id);
   const input = saleSchema.parse(req.body);
+  // Selling from the requests queue closes the member's renewal request in the same transaction.
+  const { renewalRequestId } = renewalLinkSchema.parse(req.body);
   if (input.payment) assertPermission(ctx, 'payments.record');
   await idempotentWrite<SaleResultDto>(req, res, `POST /members/${id}/subscriptions`, async (tx) => {
     const member = await tx.member.findUnique({ where: { id } });
@@ -326,6 +331,31 @@ membersRouter.post('/:id/subscriptions', requirePermission('subscriptions.sell')
     assertMemberVisible(ctx, member);
     if (member.suspendedAt) throw badRequest('This member is suspended. Lift the suspension first.');
     const sale = await sellSubscription(tx, ctx, member, input);
+    if (renewalRequestId) await completeRenewalRequest(tx, ctx, renewalRequestId, member.id, sale.subscription);
     return { status: 201, body: sale };
   });
+});
+
+const renewalLinkSchema = z.object({ renewalRequestId: uuidSchema.optional() });
+
+// ------------------------------------------------------------------------------ member app access
+
+/** Invites the member to the app by email, or sends the invite again. Returns the link for staff to share. */
+membersRouter.post('/:id/app-invite', requirePermission('members.write'), async (req, res) => {
+  const ctx = opContext(req);
+  res.status(201).json(await inviteMemberToApp(ctx, uuidSchema.parse(req.params.id)));
+});
+
+const appAccessSchema = z.object({
+  enabled: z.boolean(),
+  reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500),
+});
+
+/** Switches the member's app login off (signing them out) or back on. */
+membersRouter.put('/:id/app-access', requirePermission('members.write'), async (req, res) => {
+  const ctx = opContext(req);
+  const { db } = tenantContext(req);
+  const id = uuidSchema.parse(req.params.id);
+  const input = appAccessSchema.parse(req.body);
+  res.json(await inTransaction(db, (tx) => setAppAccess(tx, ctx, id, input.enabled, input.reason)));
 });

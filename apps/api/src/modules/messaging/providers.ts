@@ -8,10 +8,11 @@
  * so nothing ever reports a delivery that did not happen.
  */
 import { randomUUID } from 'node:crypto';
-import type { NotificationChannel } from '@fitmanager/shared';
+import { CHANNEL_LABELS, NOTIFICATION_CHANNELS, type NotificationChannel } from '@fitmanager/shared';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { config, isTest } from '../../core/config';
 import { escapeHtml, messageLayout } from '../../lib/mailer';
+import { pushAvailable, pushToUser } from '../../lib/push';
 
 export interface OutboundMessage {
   channel: NotificationChannel;
@@ -25,12 +26,17 @@ export interface OutboundMessage {
   /** Email: shown as the sender's name (the gym), with replies going to the gym's address. */
   senderName?: string;
   replyTo?: string | null;
+  /** APP: the gym and the notification, to reach the member's devices and tag the push. */
+  tenantId?: string;
+  notificationId?: string;
 }
 
 export interface SendResult {
   provider: string;
   providerMessageId: string | null;
   simulated: boolean;
+  /** What happened, for the delivery log. Defaults to "Accepted by <provider>". */
+  detail?: string;
 }
 
 export interface ChannelProvider {
@@ -180,6 +186,36 @@ const smsProvider: ChannelProvider = {
   },
 };
 
+// ------------------------------------------------------------------------------------- member app
+
+/**
+ * The message row is the member's inbox item, so it is in the app as soon as it is "sent".
+ * Pushing it to the member's phones is best effort: the log says how many devices took it.
+ */
+const appProvider: ChannelProvider = {
+  name: 'app',
+  simulated: false,
+  async send(m) {
+    if (!m.tenantId) throw new PermanentSendError('App message without a gym');
+    const push = await pushToUser(m.tenantId, m.to, {
+      title: m.subject,
+      body: m.body,
+      url: '/me/notifications',
+      tag: m.notificationId ?? 'fitmanager',
+    });
+    const devices =
+      push.devices === 0
+        ? 'not pushed: no device has allowed notifications'
+        : `pushed to ${push.sent} of ${push.devices} device${push.devices === 1 ? '' : 's'}`;
+    return {
+      provider: 'app',
+      providerMessageId: null,
+      simulated: false,
+      detail: `In the member's app inbox; ${pushAvailable() ? devices : 'push is not set up on this server'}`,
+    };
+  },
+};
+
 // ------------------------------------------------------------------------------------- simulator
 
 function simulator(channel: NotificationChannel): ChannelProvider {
@@ -202,6 +238,8 @@ function realProvider(channel: NotificationChannel): ChannelProvider | null {
       return config.WHATSAPP_TOKEN && config.WHATSAPP_PHONE_NUMBER_ID ? whatsappProvider : null;
     case 'SMS':
       return config.MSG91_AUTH_KEY ? smsProvider : null;
+    case 'APP':
+      return appProvider;
   }
 }
 
@@ -224,10 +262,10 @@ export function providerFor(channel: NotificationChannel): ChannelProvider | nul
   return realProvider(channel) ?? (config.MESSAGING_SIMULATE ? simulator(channel) : null);
 }
 
-export const CHANNEL_LABEL: Record<NotificationChannel, string> = { EMAIL: 'Email', SMS: 'SMS', WHATSAPP: 'WhatsApp' };
+export const CHANNEL_LABEL = CHANNEL_LABELS;
 
 export function channelStatus() {
-  return (['EMAIL', 'SMS', 'WHATSAPP'] as const).map((channel) => {
+  return NOTIFICATION_CHANNELS.map((channel) => {
     const p = providerFor(channel);
     return {
       channel,

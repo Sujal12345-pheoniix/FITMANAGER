@@ -2,7 +2,7 @@
 
 import type { NotificationChannel, NotificationDto, NotificationStatus } from '@fitmanager/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { Mail, MessageCircle, MessageSquareText, RotateCcw } from 'lucide-react';
+import { Mail, MessageCircle, MessageSquareText, RotateCcw, Smartphone } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
@@ -25,7 +25,7 @@ export function NotificationStatusBadge({ status }: { status: NotificationStatus
   );
 }
 
-const CHANNEL_ICON = { EMAIL: Mail, SMS: MessageSquareText, WHATSAPP: MessageCircle } as const;
+const CHANNEL_ICON = { EMAIL: Mail, SMS: MessageSquareText, WHATSAPP: MessageCircle, APP: Smartphone } as const;
 
 export function ChannelLabel({ channel, className }: { channel: NotificationChannel; className?: string }) {
   const Icon = CHANNEL_ICON[channel];

@@ -26,11 +26,14 @@ export default function SignedInLayout({ children }: { children: ReactNode }) {
 
   const needsLogin = !isPending && !isError && !session;
   const platformOnly = !!session && !session.tenant;
+  // Members use the member app only.
+  const isMember = session?.role === 'MEMBER';
 
   useEffect(() => {
     if (needsLogin) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     else if (platformOnly) router.replace('/platform');
-  }, [needsLogin, platformOnly, pathname, router]);
+    else if (isMember) router.replace('/me');
+  }, [needsLogin, platformOnly, isMember, pathname, router]);
 
   if (isError) {
     return (
@@ -39,7 +42,7 @@ export default function SignedInLayout({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (isPending || !session || platformOnly) return <FullPageLoading />;
+  if (isPending || !session || platformOnly || isMember) return <FullPageLoading />;
 
   return (
     <AppSessionProvider session={session}>

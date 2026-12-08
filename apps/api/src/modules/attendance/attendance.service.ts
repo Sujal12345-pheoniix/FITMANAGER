@@ -166,12 +166,21 @@ async function resolveMember(db: Db, ctx: OpContext, input: { memberId?: string;
   if (input.cardToken) {
     const card = verifyCardToken(ctx.tenantId, input.cardToken);
     if (!card.ok) {
+      if (card.reason === 'EXPIRED') {
+        throw new AppError(422, 'CODE_EXPIRED', 'This app code has expired. Ask the member to open their card again.');
+      }
       throw badRequest(card.reason === 'UNREADABLE' ? 'This is not a FitManager check-in card' : 'This card is not valid at this gym');
     }
     const member = await db.member.findUnique({ where: { id: card.memberId }, select: memberForCheckIn });
     if (!member) throw badRequest('This card is not valid at this gym');
     if (member.cardVersion !== card.version) {
-      throw new AppError(422, 'CARD_REPLACED', `This card was replaced. Ask ${member.fullName} for the new card.`);
+      throw new AppError(
+        422,
+        'CARD_REPLACED',
+        card.kind === 'app'
+          ? `This code belongs to a replaced card. Ask ${member.fullName} to reopen the app.`
+          : `This card was replaced. Ask ${member.fullName} for the new card.`,
+      );
     }
     return { member, method: 'QR' as const };
   }

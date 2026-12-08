@@ -15,7 +15,7 @@ import { Field, FormError, Input } from '@/components/ui/form';
 import { Skeleton } from '@/components/ui/primitives';
 import { api, errorMessage } from '@/lib/api';
 import { applyApiError } from '@/lib/forms';
-import { useSetSession } from '@/lib/session';
+import { homePath, useSessionQuery, useSetSession } from '@/lib/session';
 import { titleCase } from '@/lib/utils';
 
 interface InvitePreview {
@@ -34,6 +34,8 @@ export default function AcceptInvitePage() {
   const { token } = useParams<{ token: string }>();
   const router = useRouter();
   const setSession = useSetSession();
+  // If someone is already signed in on this browser, writes must carry their CSRF token.
+  useSessionQuery();
   const [formError, setFormError] = useState<string | null>(null);
   const invite = useQuery({
     queryKey: ['invite', token],
@@ -62,7 +64,7 @@ export default function AcceptInvitePage() {
       });
       setSession(s);
       toast.success(`Welcome to ${s.tenant?.name ?? 'FitManager'}`);
-      router.replace('/dashboard');
+      router.replace(homePath(s));
     } catch (err) {
       setFormError(applyApiError(err, setError));
     }
@@ -99,7 +101,13 @@ export default function AcceptInvitePage() {
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Join {data.gymName}</h1>
       <p className="mt-1 mb-8 text-sm text-ink-muted">
-        You’re invited as <b className="text-ink">{titleCase(data.role)}</b>. Set up your account for{' '}
+        {data.role === 'MEMBER' ? (
+          <>Set up the member app to see your membership, check in with your phone and message the gym. Your login is{' '}</>
+        ) : (
+          <>
+            You’re invited as <b className="text-ink">{titleCase(data.role)}</b>. Set up your account for{' '}
+          </>
+        )}
         <b className="text-ink">{data.email}</b>.
       </p>
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">

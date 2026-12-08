@@ -23,6 +23,6 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  // Skip API proxy, Next internals and static files.
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|ico|webmanifest)$).*)'],
+  // Skip API proxy, Next internals and static files. The service worker loads without a session.
+  matcher: ['/((?!api|_next/static|_next/image|favicon.ico|sw\\.js$|.*\\.(?:svg|png|jpg|ico|webmanifest)$).*)'],
 };

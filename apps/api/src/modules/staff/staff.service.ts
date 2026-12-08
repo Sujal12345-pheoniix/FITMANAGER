@@ -20,7 +20,7 @@ import { inviteMail, sendMail } from '../../lib/mailer';
 import { moneyOut } from '../../lib/db-values';
 import { webUrl } from '../auth/auth.service';
 
-const INVITE_TTL_MS = 7 * 24 * 60 * 60_000;
+export const INVITE_TTL_MS = 7 * 24 * 60 * 60_000;
 
 const staffInclude = {
   user: true,
@@ -64,7 +64,7 @@ async function assertBranches(ctx: TenantRequestContext, branchIds: string[]) {
   return unique;
 }
 
-async function issueInviteToken(
+export async function issueInviteToken(
   tx: Prisma.TransactionClient,
   userId: string,
   membershipId: string,

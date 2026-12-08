@@ -41,6 +41,10 @@ export const TENANT_SCOPED_MODELS = new Set<Prisma.ModelName>([
   'ExpenseCategory',
   'Expense',
   'ExpenseAttachment',
+  'RenewalRequest',
+  'SupportTicket',
+  'SupportMessage',
+  'PushSubscription',
 ]);
 
 /*

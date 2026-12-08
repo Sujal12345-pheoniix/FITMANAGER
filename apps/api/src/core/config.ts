@@ -51,6 +51,18 @@ const envSchema = z.object({
   CARD_SECRET: z.string().min(32, 'CARD_SECRET must be at least 32 characters').optional(),
   /** Local folder for uploaded files (expense bills). An S3-compatible driver replaces it in Phase 8. */
   STORAGE_DIR: z.string().default('uploads'),
+
+  /**
+   * Web push for the member app (VAPID). Generate a pair once with `npx web-push generate-vapid-keys`.
+   * Without them the app's inbox still works; notifications are just not pushed to devices.
+   */
+  VAPID_PUBLIC_KEY: optionalString,
+  VAPID_PRIVATE_KEY: optionalString,
+  /** A contact for push services, e.g. mailto:ops@yourgym.com. */
+  VAPID_SUBJECT: z
+    .string()
+    .regex(/^(mailto:|https:\/\/)/, 'VAPID_SUBJECT must start with mailto: or https://')
+    .default('mailto:support@fitmanager.app'),
 });
 
 export type Config = z.infer<typeof envSchema>;
@@ -66,6 +78,9 @@ function load(): Config {
   }
   if (parsed.data.NODE_ENV === 'production' && !parsed.data.CARD_SECRET) {
     throw new Error('CARD_SECRET is required in production');
+  }
+  if (!!parsed.data.VAPID_PUBLIC_KEY !== !!parsed.data.VAPID_PRIVATE_KEY) {
+    throw new Error('Set both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY, or neither');
   }
   return parsed.data;
 }

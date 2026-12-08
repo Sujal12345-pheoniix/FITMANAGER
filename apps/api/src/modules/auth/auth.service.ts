@@ -200,7 +200,7 @@ export async function acceptInvite(req: Request, token: string, name: string, pa
     await audit(
       req,
       {
-        action: 'staff.invite_accepted',
+        action: membership.role === 'MEMBER' ? 'member.app_joined' : 'staff.invite_accepted',
         entityType: 'TenantMembership',
         entityId: membership.id,
         tenantId: membership.tenantId,

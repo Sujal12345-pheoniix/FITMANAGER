@@ -17,6 +17,7 @@ import { useApp } from '@/lib/session';
 const SETUP: Record<string, string> = {
   EMAIL: 'Set SMTP_URL on the server (any SMTP service: Amazon SES, Postmark, Zoho, Gmail SMTP…).',
   SMS: 'Set MSG91_AUTH_KEY on the server, and register each SMS template with DLT.',
+  APP: 'Always available: messages go to the member app inbox. For notifications on members’ phones, set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY on the server.',
   WHATSAPP: 'Set WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID (WhatsApp Cloud API). For delivery and read receipts, also WHATSAPP_APP_SECRET and the webhook.',
 };
 

@@ -5,6 +5,7 @@ import type { Permission, PlatformRole, TenantRole } from './permissions';
 import type { NotificationCategory, NotificationChannel, NotificationStatus, NotificationTrigger } from './messaging';
 import type { EligibilityProblem, TrainingSessionStatus } from './operations';
 import type { CheckInMethod } from './schemas/operations';
+import type { AppAccessStatus, RenewalRequestStatus, SupportCategory, SupportStatus } from './portal';
 
 export interface ApiErrorBody {
   error: {
@@ -195,6 +196,8 @@ export interface MemberDetailDto extends MemberListItemDto {
   nextRenewalStart: CalendarDate;
   /** Which messages the member gets (false = opted out). */
   communication: MemberCommunicationDto;
+  /** Member app sign-in. Null for viewers without members.write. */
+  appAccess: MemberAppAccessDto | null;
 }
 
 export interface RefundDto {
@@ -647,4 +650,194 @@ export interface StaffDetailDto extends StaffDto {
   };
   /** Null for viewers without audit.read. */
   recentActivity: AuditLogDto[] | null;
+}
+
+// ------------------------------------------------------------------------------ Phase 5 (member app)
+
+export interface MemberAppAccessDto {
+  status: AppAccessStatus;
+  /** The login email (the member's email when invited). */
+  email: string | null;
+  lastLoginAt: string | null;
+}
+
+export interface AppInviteResultDto {
+  access: MemberAppAccessDto;
+  /** Shown once to staff, who may share it themselves (e.g. on WhatsApp). */
+  inviteUrl: string;
+  emailSent: boolean;
+}
+
+/** A membership as the member sees it: no staff notes, no internal IDs beyond its own. */
+export interface PortalMembershipDto {
+  id: string;
+  planName: string;
+  branchName: string;
+  startDate: CalendarDate;
+  effectiveEndDate: CalendarDate;
+  status: SubscriptionStatus;
+  daysLeft: number;
+  frozenFrom: CalendarDate | null;
+  frozenUntil: CalendarDate | null;
+  finalAmount: Money;
+  amountPaid: Money;
+  amountDue: Money;
+  paymentStatus: PaymentStatus;
+}
+
+export interface RenewalRequestDto {
+  id: string;
+  status: RenewalRequestStatus;
+  plan: { id: string; name: string; price: Money };
+  member: { id: string; fullName: string; memberCode: string; homeBranchId: string };
+  note: string;
+  /** Staff's reason when declined. */
+  responseNote: string;
+  subscriptionId: string | null;
+  handledBy: string | null;
+  handledAt: string | null;
+  createdAt: string;
+}
+
+export interface MemberHomeDto {
+  member: { id: string; fullName: string; firstName: string; memberCode: string; homeBranchName: string; joinedOn: CalendarDate; suspended: boolean };
+  gym: { name: string; phone: string | null; email: string | null; currency: string; today: CalendarDate };
+  /** The membership covering today (it may be frozen), else null. */
+  current: PortalMembershipDto | null;
+  /** Memberships bought ahead, starting after today. */
+  upcoming: PortalMembershipDto[];
+  /** The most recent one that ended, when nothing covers today. */
+  lastEnded: PortalMembershipDto | null;
+  balanceDue: Money;
+  /** Whether the member can check in today, in the words the desk sees. */
+  canEnter: { eligible: boolean; message: string };
+  openVisit: { branchName: string; checkInAt: string } | null;
+  visitsThisMonth: number;
+  lastVisitAt: string | null;
+  trainer: { fullName: string; specializations: string[] } | null;
+  openRenewalRequest: RenewalRequestDto | null;
+  unreadNotifications: number;
+}
+
+export interface MemberCardCodeDto {
+  token: string;
+  qrSvg: string;
+  /** When the app should fetch the next code. */
+  refreshAt: string;
+  memberCode: string;
+  fullName: string;
+  gymName: string;
+}
+
+export interface PortalPaymentDto {
+  id: string;
+  receiptNo: string;
+  planName: string;
+  amount: Money;
+  refunded: Money;
+  method: string;
+  status: PaymentDto['status'];
+  paidAt: string;
+}
+
+/** A visit as the member sees it: no staff names, no override reasons. */
+export interface PortalVisitDto {
+  id: string;
+  branchName: string;
+  checkInAt: string;
+  checkOutAt: string | null;
+  durationMinutes: number | null;
+}
+
+export interface MemberVisitsDto {
+  visitsThisMonth: number;
+  visitsLast30Days: number;
+  items: PortalVisitDto[];
+}
+
+export interface PortalPlanDto {
+  id: string;
+  name: string;
+  description: string;
+  durationValue: number;
+  durationUnit: DurationUnit;
+  price: Money;
+  /** What this member would pay at the desk: tax included, registration fee only for a first membership. */
+  total: Money;
+  taxRatePercent: string;
+  registrationFee: Money;
+}
+
+export interface PortalSessionDto {
+  id: string;
+  date: CalendarDate;
+  startTime: string | null;
+  durationMinutes: number;
+  status: TrainingSessionStatus;
+  branchName: string;
+  trainerName: string;
+}
+
+export interface MemberTrainingDto {
+  trainer: { fullName: string; specializations: string[]; bio: string; shifts: TrainerShiftDto[] } | null;
+  upcoming: PortalSessionDto[];
+  recent: PortalSessionDto[];
+}
+
+export interface SupportMessageDto {
+  id: string;
+  fromMember: boolean;
+  /** Staff replies show the gym's name, not the staff member's. */
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportTicketDto {
+  id: string;
+  category: SupportCategory;
+  subject: string;
+  status: SupportStatus;
+  member: { id: string; fullName: string; memberCode: string };
+  /** Who wrote last: a member's message waiting for an answer shows in the staff queue. */
+  awaitingReply: boolean;
+  preview: string;
+  messageCount: number;
+  lastMessageAt: string;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface SupportTicketDetailDto extends SupportTicketDto {
+  messages: SupportMessageDto[];
+}
+
+export interface AppNotificationDto {
+  id: string;
+  title: string;
+  body: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface AppNotificationListDto {
+  items: AppNotificationDto[];
+  unread: number;
+}
+
+export interface MemberProfileDto {
+  fullName: string;
+  memberCode: string;
+  email: string | null;
+  phone: string;
+  homeBranchName: string;
+  preferences: MemberCommunicationDto;
+  /** Web push: the VAPID public key, or null when push is not set up on the server. */
+  pushPublicKey: string | null;
+}
+
+export interface RequestsSummaryDto {
+  openRenewals: number;
+  /** Open support requests whose last message is from the member. */
+  awaitingSupport: number;
 }

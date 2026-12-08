@@ -6,6 +6,7 @@ import {
   Dumbbell,
   Layers,
   LayoutDashboard,
+  Inbox,
   MessagesSquare,
   ReceiptText,
   ScanLine,
@@ -23,6 +24,10 @@ export interface NavItem {
   icon: LucideIcon;
   /** Shown only to users holding this permission. */
   permission?: Permission;
+  /** Shown to users holding any of these. */
+  anyPermission?: Permission[];
+  /** A live count next to the label. */
+  badge?: 'requests';
 }
 
 /** Only modules that exist are listed (no dead links). Later phases add their modules here. */
@@ -38,6 +43,7 @@ export const NAV: { section: string; items: NavItem[] }[] = [
       { href: '/members', label: 'Members', icon: Users, permission: 'members.read' },
       { href: '/subscriptions', label: 'Memberships', icon: CalendarClock, permission: 'subscriptions.read' },
       { href: '/payments', label: 'Payments', icon: ReceiptText, permission: 'payments.read' },
+      { href: '/requests', label: 'Requests', icon: Inbox, anyPermission: ['subscriptions.read', 'support.manage'], badge: 'requests' },
       { href: '/messages', label: 'Messages', icon: MessagesSquare, permission: 'notifications.read' },
     ],
   },

@@ -7,7 +7,7 @@ import { Logo } from '@/components/layout/logo';
 import { Button } from '@/components/ui/button';
 import { Card, Skeleton } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
-import { useSessionQuery } from '@/lib/session';
+import { homePath, useSessionQuery } from '@/lib/session';
 
 /**
  * Landing page for platform administrators. The super-admin console (tenants, plans,
@@ -19,7 +19,7 @@ export default function PlatformPage() {
 
   useEffect(() => {
     if (!isPending && !session) router.replace('/login');
-    else if (session?.tenant) router.replace('/dashboard');
+    else if (session?.tenant) router.replace(homePath(session));
   }, [isPending, session, router]);
 
   if (!session || session.tenant) {

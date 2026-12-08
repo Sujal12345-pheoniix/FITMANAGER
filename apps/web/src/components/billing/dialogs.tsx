@@ -126,12 +126,17 @@ export function RenewDialog({
   onOpenChange,
   member,
   defaultPlanId,
+  renewalRequestId,
+  onSold,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   member: { id: string; fullName: string; homeBranchId: string; nextRenewalStart: CalendarDate; hasHistory: boolean };
   /** Pre-selects a plan (one-click renewal of the same plan). */
   defaultPlanId?: string;
+  /** Fulfils a renewal request from the member app: the sale closes it. */
+  renewalRequestId?: string;
+  onSold?: (sale: SaleResultDto) => void;
 }) {
   const { can, session } = useApp();
   const router = useRouter();
@@ -158,13 +163,14 @@ export function RenewDialog({
       setErrors({ form: null, fields: { planId: 'Choose a plan' } });
       return;
     }
-    const body = { ...saleBody(draft, preview?.total), confirmDuplicate: confirm };
+    const body = { ...saleBody(draft, preview?.total), confirmDuplicate: confirm, ...(renewalRequestId && { renewalRequestId }) };
     const out = await run(
       () => api.post<SaleResultDto>(`/members/${member.id}/subscriptions`, body, { idempotencyKey }),
       member.hasHistory ? 'Membership renewed' : 'Membership sold',
     );
     if (out) {
       onOpenChange(false);
+      onSold?.(out);
       if (out.payment) router.push(`/payments/${out.payment.id}/receipt`);
     }
   }

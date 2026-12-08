@@ -26,6 +26,8 @@ import { subscriptionsRouter } from './modules/subscriptions/subscriptions.route
 import { staffRouter } from './modules/staff/staff.routes';
 import { tenantRouter } from './modules/tenant/tenant.routes';
 import { trainersRouter } from './modules/trainers/trainers.routes';
+import { portalRouter } from './modules/portal/portal.routes';
+import { requestsRouter } from './modules/portal/requests.routes';
 
 const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -90,6 +92,8 @@ export function createApp() {
   api.use('/attendance', attendanceRouter);
   api.use('/trainers', trainersRouter);
   api.use('/expenses', expensesRouter);
+  api.use('/me', portalRouter);
+  api.use('/requests', requestsRouter);
 
   app.use('/api/v1', api);
   app.use(notFoundHandler);

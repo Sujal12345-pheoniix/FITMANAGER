@@ -9,6 +9,8 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'sw
 export const metadata: Metadata = {
   title: { default: 'FitManager', template: '%s · FitManager' },
   description: 'Gym management for owners, staff and members.',
+  icons: { icon: '/icons/icon.svg', apple: '/icons/apple-touch-icon.png' },
+  appleWebApp: { capable: true, title: 'FitManager', statusBarStyle: 'default' },
 };
 
 export const viewport: Viewport = {

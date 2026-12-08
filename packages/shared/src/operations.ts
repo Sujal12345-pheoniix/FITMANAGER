@@ -129,18 +129,40 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
  * work at another gym, and stops working when the card is reissued.
  */
 export const CARD_TOKEN_PREFIX = 'FMC1';
-const CARD_RE = /^FMC1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{1,6})\.([A-Za-z0-9_-]{16,64})$/;
+/**
+ * Member app code (Phase 5): `FMA1.<memberId>.<version>.<window>.<signature>`. Same idea as the
+ * card, plus a time window of APP_CODE_WINDOW_SECONDS, so a screenshot stops working within a
+ * minute or two. The app fetches a fresh code from the server; the key never leaves the server.
+ */
+export const APP_CODE_PREFIX = 'FMA1';
+export const APP_CODE_WINDOW_SECONDS = 30;
+
+const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
+const CARD_RE = new RegExp(`^FMC1\\.${UUID}\\.(\\d{1,6})\\.([A-Za-z0-9_-]{16,64})$`);
+const APP_RE = new RegExp(`^FMA1\\.${UUID}\\.(\\d{1,6})\\.(\\d{1,12})\\.([A-Za-z0-9_-]{16,64})$`);
 
 export interface CardToken {
+  /** A printed card, or a rotating code from the member app. */
+  kind: 'card' | 'app';
   memberId: string;
   version: number;
+  /** App codes only: the time window the code was issued for. */
+  window: number | null;
   signature: string;
 }
 
 export function parseCardToken(text: string): CardToken | null {
-  const m = CARD_RE.exec(text.trim());
-  if (!m) return null;
-  return { memberId: m[1]!, version: Number(m[2]), signature: m[3]! };
+  const t = text.trim();
+  const c = CARD_RE.exec(t);
+  if (c) return { kind: 'card', memberId: c[1]!, version: Number(c[2]), window: null, signature: c[3]! };
+  const a = APP_RE.exec(t);
+  if (a) return { kind: 'app', memberId: a[1]!, version: Number(a[2]), window: Number(a[3]), signature: a[4]! };
+  return null;
+}
+
+/** The app-code window for a moment in time. */
+export function appCodeWindow(at: Date | number = Date.now()): number {
+  return Math.floor((typeof at === 'number' ? at : at.getTime()) / 1000 / APP_CODE_WINDOW_SECONDS);
 }
 
 // ------------------------------------------------------------------------------ time of day

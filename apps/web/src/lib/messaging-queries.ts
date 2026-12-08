@@ -1,12 +1,13 @@
-import type {
-  ImportJobDto,
-  MessagingSettingsDto,
-  NotificationChannel,
-  NotificationDetailDto,
-  NotificationListDto,
-  NotificationStatus,
-  RuleDto,
-  TemplateDto,
+import {
+  CHANNEL_LABELS,
+  type ImportJobDto,
+  type MessagingSettingsDto,
+  type NotificationChannel,
+  type NotificationDetailDto,
+  type NotificationListDto,
+  type NotificationStatus,
+  type RuleDto,
+  type TemplateDto,
 } from '@fitmanager/shared';
 import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, qs } from './api';
@@ -73,7 +74,7 @@ export function useImports(enabled = true) {
   });
 }
 
-export const CHANNEL_LABEL: Record<NotificationChannel, string> = { EMAIL: 'Email', SMS: 'SMS', WHATSAPP: 'WhatsApp' };
+export const CHANNEL_LABEL: Record<NotificationChannel, string> = CHANNEL_LABELS;
 
 export const NOTIFICATION_STATUS: Record<NotificationStatus, { label: string; tone: Tone; help: string }> = {
   PENDING: { label: 'Waiting', tone: 'neutral', help: 'In the outbox, waiting for the background worker' },

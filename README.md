@@ -57,6 +57,13 @@ npm run build
 
 The API integration tests run against `TEST_DATABASE_URL` (default: the local `fitmanager_test` database). Every table is truncated between tests, and the runner refuses any non-local host.
 
+End-to-end tests (Playwright, Chromium) start their own API on port 4100 and a production build of the web app on port 3100 against a local `fitmanager_e2e` database, which is emptied and seeded on every run. They do not touch your development servers or database.
+
+```bash
+npx playwright install chromium   # once
+npm run test:e2e -w @fitmanager/web
+```
+
 ## Security notes
 
 - Never commit `.env` files. Secrets are validated at startup (`apps/api/src/core/config.ts`).

@@ -87,6 +87,9 @@ model Tenant {
   importJobs        ImportJob[]
   trainers          Trainer[]
   expenseCategories ExpenseCategory[]
+  renewalRequests   RenewalRequest[]
+  supportTickets    SupportTicket[]
+  pushSubscriptions PushSubscription[]
 }
 
 model Branch {
@@ -141,7 +144,11 @@ model User {
   authTokens  AuthToken[]
   auditLogs   AuditLog[]
 
-  membersCreated    Member[]
+  membersCreated    Member[]                 @relation("MemberCreatedBy")
+  memberProfiles    Member[]                 @relation("MemberAppUser")
+  renewalsHandled   RenewalRequest[]
+  supportMessages   SupportMessage[]
+  pushSubscriptions PushSubscription[]
   subscriptionsSold Subscription[]
   adjustments       SubscriptionAdjustment[]
   paymentsRecorded  Payment[]
@@ -332,6 +339,8 @@ model MembershipPlan {
   branches      PlanBranch[]
   subscriptions Subscription[]
 
+  renewalRequests RenewalRequest[]
+
   @@unique([tenantId, id])
   @@unique([tenantId, name])
 }
@@ -381,12 +390,17 @@ model Member {
   cardIssuedAt          DateTime? @db.Timestamptz(3)
   importJobId           String?   @db.Uuid
   createdById           String?   @db.Uuid
+  /// The member's own login for the member app (Phase 5). Its TenantMembership has role MEMBER.
+  userId                String?   @db.Uuid
   createdAt             DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
 
   tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   homeBranch         Branch              @relation(fields: [tenantId, homeBranchId], references: [tenantId, id], onDelete: Restrict)
-  createdBy          User?               @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy          User?               @relation("MemberCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  appUser            User?               @relation("MemberAppUser", fields: [userId], references: [id], onDelete: SetNull)
+  renewalRequests    RenewalRequest[]
+  supportTickets     SupportTicket[]
   subscriptions      Subscription[]
   payments           Payment[]
   ledger             LedgerEntry[]
@@ -397,6 +411,7 @@ model Member {
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberCode])
+  @@unique([tenantId, userId])
   @@index([tenantId, joinedOn])
   @@index([tenantId, homeBranchId])
   @@index([fullName(ops: raw("gin_trgm_ops"))], map: "Member_fullName_trgm_idx", type: Gin)
@@ -461,6 +476,8 @@ model Subscription {
   payments    Payment[]
   ledger      LedgerEntry[]
   checkIns    CheckIn[]
+
+  renewalRequests RenewalRequest[]
 
   @@unique([tenantId, id])
   @@index([tenantId, memberId, startDate])
@@ -589,6 +606,8 @@ enum NotificationChannel {
   EMAIL
   SMS
   WHATSAPP
+  /// The member app's inbox, pushed to the member's devices when allowed (Phase 5).
+  APP
 }
 
 enum NotificationCategory {
@@ -1032,4 +1051,111 @@ model ExpenseAttachment {
   expense Expense @relation(fields: [tenantId, expenseId], references: [tenantId, id], onDelete: Restrict)
 
   @@index([tenantId, expenseId])
+}
+
+// ---------------------------------------------------------------------------------- Phase 5: member app
+
+enum RenewalRequestStatus {
+  OPEN
+  COMPLETED
+  DECLINED
+  CANCELLED
+}
+
+/// A member asking to renew from the app. The desk sells the plan (closing the request in the
+/// same transaction) or declines it with a reason. One open request per member (partial index).
+model RenewalRequest {
+  id             String               @id @default(uuid(7)) @db.Uuid
+  tenantId       String               @db.Uuid
+  memberId       String               @db.Uuid
+  planId         String               @db.Uuid
+  note           String               @default("")
+  status         RenewalRequestStatus @default(OPEN)
+  responseNote   String               @default("")
+  subscriptionId String?              @db.Uuid
+  handledById    String?              @db.Uuid
+  handledAt      DateTime?            @db.Timestamptz(3)
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @db.Timestamptz(3)
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  member       Member         @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  plan         MembershipPlan @relation(fields: [tenantId, planId], references: [tenantId, id], onDelete: Restrict)
+  subscription Subscription?  @relation(fields: [tenantId, subscriptionId], references: [tenantId, id], onDelete: Restrict)
+  handledBy    User?          @relation(fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, memberId])
+}
+
+enum SupportCategory {
+  MEMBERSHIP
+  PAYMENT
+  FACILITIES
+  TRAINER
+  FEEDBACK
+  OTHER
+}
+
+enum SupportStatus {
+  OPEN
+  RESOLVED
+}
+
+model SupportTicket {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  tenantId      String          @db.Uuid
+  memberId      String          @db.Uuid
+  category      SupportCategory
+  subject       String
+  status        SupportStatus   @default(OPEN)
+  /// True when the last message is the member's: shown as waiting in the staff queue.
+  awaitingReply Boolean         @default(true)
+  lastMessageAt DateTime        @default(now()) @db.Timestamptz(3)
+  resolvedAt    DateTime?       @db.Timestamptz(3)
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  member   Member           @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Restrict)
+  messages SupportMessage[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, lastMessageAt])
+  @@index([tenantId, memberId])
+}
+
+model SupportMessage {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @db.Uuid
+  ticketId     String   @db.Uuid
+  fromMember   Boolean
+  authorUserId String?  @db.Uuid
+  body         String
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  ticket SupportTicket @relation(fields: [tenantId, ticketId], references: [tenantId, id], onDelete: Cascade)
+  author User?         @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, ticketId, createdAt])
+}
+
+/// A browser that allowed push notifications for a member's login.
+model PushSubscription {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @db.Uuid
+  userId        String    @db.Uuid
+  endpoint      String    @unique
+  p256dh        String
+  auth          String
+  userAgent     String    @default("")
+  lastSuccessAt DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
 }

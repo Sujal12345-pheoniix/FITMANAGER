@@ -3,6 +3,8 @@
 import {
   NOTIFICATION_CATEGORIES,
   NOTIFICATION_CHANNELS,
+  PROVIDER_TEMPLATE_CHANNELS,
+  SUBJECT_CHANNELS,
   type NotificationCategory,
   type NotificationChannel,
   renderTemplate,
@@ -52,7 +54,9 @@ function TemplateDialog({ template, onClose }: { template: TemplateDto | null; o
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((prev) => ({ ...prev, [k]: v }));
 
-  const isEmail = d.channel === 'EMAIL';
+  // Email and app messages have a subject/title and free text; SMS and WhatsApp use pre-approved templates.
+  const isEmail = (SUBJECT_CHANNELS as readonly string[]).includes(d.channel);
+  const isApp = d.channel === 'APP';
   const problems = [...templateProblems(isEmail ? d.subject : ''), ...templateProblems(d.body)];
 
   function insert(v: TemplateVariable) {
@@ -129,7 +133,7 @@ function TemplateDialog({ template, onClose }: { template: TemplateDto | null; o
               </Select>
             )}
           </Field>
-          {!isEmail && (
+          {(PROVIDER_TEMPLATE_CHANNELS as readonly string[]).includes(d.channel) && (
             <Field label="Language" error={errors.fields.language} hint="e.g. en, en_US, hi">
               {(p) => <Input {...p} value={d.language} maxLength={10} onChange={(e) => set('language', e.target.value)} />}
             </Field>
@@ -137,7 +141,12 @@ function TemplateDialog({ template, onClose }: { template: TemplateDto | null; o
         </div>
 
         {isEmail ? (
-          <Field label="Subject" required error={errors.fields.subject}>
+          <Field
+            label={isApp ? 'Title' : 'Subject'}
+            required
+            error={errors.fields.subject}
+            hint={isApp ? 'Shown in the member app inbox and as the phone notification title. Members without the app get nothing.' : undefined}
+          >
             {(p) => <Input {...p} value={d.subject} maxLength={200} onChange={(e) => set('subject', e.target.value)} />}
           </Field>
         ) : (

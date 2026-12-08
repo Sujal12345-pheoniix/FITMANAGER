@@ -109,10 +109,28 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done and verified
 - **Neon latency** again: a payout takes ~15 s and desk search 4–8 s from here. Co-locating the API and database (Phase 8) fixes this.
 - Fixed during verification: a gym whose first expense category came from a trainer payout never got the starter categories (regression test added).
 - The browser checks wrote demo data to the Neon development database (trainer Kabir Singh with a December payout, one voided expense with a bill, a "Water" category, "Marketing" hidden, a few visits).
-- Playwright is still waiting for your go-ahead on the browser download (~150 MB).
+- Playwright was set up in Phase 5.
 
-## Phase 5 — Member experience (PWA)
-Member invite + login, home with countdown, digital card with QR, payment history + receipts, outstanding balance, attendance history, renewal requests (→ staff queue, optional Razorpay checkout), trainer & workout schedule, notifications, support requests, installable PWA + web push.
+## Phase 5 — Member experience (PWA) ✅ (2026-12-08)
+- [x] Member login: staff invite from the member page (email + copyable 7-day one-use link), the member sets a password; resend, turn app access off (signs them out) / back on with an audited reason. Members land on `/me`; staff pages and APIs refuse them
+- [x] Home: current membership with days left, booked-ahead membership, balance due, "can you check in today" (same eligibility as the desk), open visit, visits this month, trainer, open renewal request, unread messages
+- [x] Check-in code: rotating signed QR (`FMA1…`, 30 s windows, 2 windows of grace) that the existing desk scanner accepts; reissuing the card voids it
+- [x] Membership history, payments with member-safe receipts (printable), visit history, trainer + upcoming sessions
+- [x] Renewal requests (no online payment, as decided): plan list with today's price incl. registration fee and tax, one open request at a time, cancel; staff **Requests** page (nav badge) to sell it with the usual sale dialog (closes the request in the same transaction) or decline with a reason; the member is told in the app either way
+- [x] Support: member tickets by topic, conversation, member reply reopens; staff reply / resolve / reopen
+- [x] App inbox: new `APP` message channel (templates get a title), unread badge, mark read; web push (VAPID) to the member's devices via the worker, with iOS "add to home screen first" guidance; per-member channel preferences
+- [x] Installable PWA: manifest, icons (incl. maskable and Apple touch), service worker for push and notification clicks
+- [x] Tests: 19 member-app API tests (role and tenant isolation, own data only, rotating code incl. expiry and reissue, renewals incl. sale linking, decline, cancel and branch rules, support, push to devices, inbox) — 127 API + 128 shared, all passing. Playwright set up with its own stack (API :4100, production build of the web app on :3100, `fitmanager_e2e` database); the first end-to-end spec (4 tests, all passing) walks invite → sign-up → home → check-in code → staff-area lockout → renewal request → staff sale → inbox, and a support round trip.
+- [x] Verified in the browser against Neon (desktop and 375 px phone): invite email in Mailpit → accept → home → rotating QR → renewal request → staff sells it from Requests → "Booked ahead" on home and "Membership renewed" in the inbox; support ticket → staff reply and resolve → reply in the inbox; settings and sign-out
+
+### Phase 5 known issues / follow-ups
+- The Requests page lists everything in the branches the user can access; it does not follow the branch picker yet.
+- The app login email is fixed at invite time. If staff later change the member's email, the login does not follow (they can resend an invite).
+- The sign-in page's side panel speaks to gym owners, not members.
+- App messages show in the inbox without the worker, but they are marked delivered and pushed only while the worker runs.
+- Push could not be tested end to end here: the browser pane blocks notification permission. Try it on a phone (Android Chrome, or iOS 16.4+ after "Add to Home Screen") with VAPID keys set.
+- Online renewal payment (Razorpay) was left out by choice; the request → desk flow is the only renewal path.
+- Browser checks added demo data to the Neon development database (member Kavya Iyer with an app login, a Quarterly renewal sold from a request, a resolved support ticket).
 
 ## Phase 6 — Analytics & reporting
 Report catalog (registrations, active/expired, renewal rate, revenue vs cash vs receivables, collections, dues, attendance, trainer performance, expenses, branch comparison), date filters, CSV/PDF export, print layouts.

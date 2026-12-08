@@ -13,6 +13,7 @@ import { SubscriptionActions } from '@/components/billing/subscription-actions';
 import { EditMemberDialog, MemberStateDialog } from '@/components/members/member-dialogs';
 import { MemberMessagesTab } from '@/components/messaging/member-messages';
 import { SendMessageDialog } from '@/components/messaging/send-dialog';
+import { AppAccessCard } from '@/components/portal/app-access-card';
 import { Button } from '@/components/ui/button';
 import { ActionMenu } from '@/components/ui/menu';
 import { Badge, Card, CardHeader, EmptyState, ErrorState, LoadingRows, Skeleton } from '@/components/ui/primitives';
@@ -283,6 +284,7 @@ export default function MemberPage({ params }: { params: Promise<{ id: string }>
 
       <div className="space-y-6">
         <CurrentMembership member={m} currency={currency} />
+        <AppAccessCard member={m} />
         <Card>
           <Tabs.Root defaultValue="memberships">
             <Tabs.List className="flex gap-1 overflow-x-auto border-b border-line px-3" aria-label="Member sections">

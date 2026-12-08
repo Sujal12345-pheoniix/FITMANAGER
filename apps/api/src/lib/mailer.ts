@@ -80,6 +80,18 @@ export function inviteMail(p: { to: string; name: string; gymName: string; role:
   };
 }
 
+export function memberAppInviteMail(p: { to: string; name: string; gymName: string; url: string }): Mail {
+  return {
+    to: p.to,
+    subject: `Your ${p.gymName} member app`,
+    text: `Hi ${p.name},\n\n${p.gymName} has set up the FitManager member app for you: your membership and days left, your check-in code, payments and receipts, visits, and requests to the desk.\n\nChoose a password here (valid for 7 days):\n${p.url}\n`,
+    html: layout(
+      `Your ${p.gymName} member app`,
+      `<p>Hi ${escapeHtml(p.name)},</p><p><b>${escapeHtml(p.gymName)}</b> has set up the member app for you: your membership and days left, your check-in code, payments and receipts, visits, and requests to the desk.</p>${button(p.url, 'Set up my account')}<p style="font-size:13px;color:#57606a">This link is valid for 7 days. You can add the app to your phone's home screen after signing in.</p>`,
+    ),
+  };
+}
+
 export function passwordResetMail(p: { to: string; name: string; url: string }): Mail {
   return {
     to: p.to,
