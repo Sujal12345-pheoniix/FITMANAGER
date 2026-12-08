@@ -64,6 +64,10 @@ npx playwright install chromium   # once
 npm run test:e2e -w @fitmanager/web
 ```
 
+## Deployment
+
+Step-by-step production setup (Neon, Render API + worker + Redis, SMTP, Vercel): see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
 ## Security notes
 
 - Never commit `.env` files. Secrets are validated at startup (`apps/api/src/core/config.ts`).
