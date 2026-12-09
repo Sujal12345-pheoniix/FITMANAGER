@@ -17,7 +17,7 @@ Follow the steps in order: the website needs the API's address, and the API need
 
 ## Step 1 — Production database (Neon)
 
-1. In Neon, create a **new project** (e.g. `fitmanager-prod`) in **US East**, next to Vercel's `iad1` region and Render's Virginia region. Do not reuse the development database.
+1. In Neon, create a **new project** (e.g. `fitmanager-prod`) in the region closest to your gyms and to the Render region you pick: **Asia Pacific (Singapore)** for India, US East for the Americas. Do not reuse the development database.
 2. From **Connect**, copy two connection strings:
    - **Pooled** (host contains `-pooler`) → `DATABASE_URL`
    - **Direct** (no `-pooler`) → `DIRECT_URL`
@@ -47,15 +47,15 @@ npx web-push generate-vapid-keys
 
 ## Step 4 — Redis (Render Key Value)
 
-1. In Render: **New → Key Value**, region **Virginia (US East)**.
+1. In Render: **New → Key Value**, region **Singapore** (or the region you chose for Neon; all Render services must share it).
 2. Set **Maxmemory policy** to `noeviction`. The job queue (BullMQ) needs it; with eviction, queued jobs can disappear.
 3. Copy the **Internal URL** → `REDIS_URL`.
 
 ## Step 5 — API (Render Web Service)
 
-1. **New → Web Service**, connect the GitHub repository, branch `main`.
+1. **New → Web Service**, connect the GitHub repository, branch `main`. Render uses the Node version in `.node-version` (22 LTS).
 2. Settings:
-   - **Region:** Virginia · **Root Directory:** blank · **Runtime:** Node
+   - **Region:** Singapore (same as the Key Value) · **Root Directory:** blank · **Runtime:** Node
    - **Build command** (installs, generates the database client, applies migrations, builds):
      ```
      npm ci --include=dev && npx prisma generate --schema apps/api/prisma/schema.prisma && npx prisma migrate deploy --schema apps/api/prisma/schema.prisma && npm run build -w @fitmanager/api
@@ -78,6 +78,8 @@ npx web-push generate-vapid-keys
    | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | from step 3 |
    | `VAPID_SUBJECT` | `mailto:you@yourdomain.com` |
    | `TRUST_PROXY` | `2` (see "After launch") |
+
+   Set these **before the first deploy**: the build applies migrations, so it fails with `Environment variable not found: DIRECT_URL` if the database URLs are missing. If you use an Environment Group, link it to the service.
 
    Do **not** set `MESSAGING_SIMULATE`: the API refuses to start with it in production. SMS and WhatsApp keys (`MSG91_AUTH_KEY`, `WHATSAPP_*`) can be added later.
 4. Deploy, then open `https://<your-api>.onrender.com/health/ready`. Expect `{"status":"ok","database":"ok"}`.
